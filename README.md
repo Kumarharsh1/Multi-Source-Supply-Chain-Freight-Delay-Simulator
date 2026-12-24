@@ -25,12 +25,3 @@ python scripts/train_models.py
 ```bash
 streamlit run dashboard/app.py
 ```
-
-## Structure
-
-- `config.py` - corridors, SLA/cost assumptions
-- `data/` - corridor synthesis, trip generation, weather ingestion, features
-- `models/` - training and inference
-- `optimization/` - Monte Carlo engine
-- `dashboard/` - Streamlit app
-- `scripts/` - build/train entrypoints
