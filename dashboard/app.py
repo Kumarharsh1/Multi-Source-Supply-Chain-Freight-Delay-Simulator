@@ -140,14 +140,17 @@ def live_view():
         st.info("TOMTOM_API_KEY is not set: weather is live, traffic is held neutral.")
     live, warnings = load_live(key, bool(key), vehicle, queue, toll)
     for w in warnings:
-        st.warning(w)
+        if w.startswith("Main weather source unavailable"):
+            print(w)  # the backup covers this, so it goes to the server log only
+        else:
+            st.warning(w)
     if live.empty:
         st.error("No live data available. Check the connection and try Refresh.")
         return
     out = optimize(apply_promise(predict(live), promise))
     sources = set(out["weather_source"])
     if "MET Norway" in sources:
-        st.info("Weather is from MET Norway (CC BY 4.0): coming-hours forecast; visibility is assumed.")
+        st.caption("Weather: MET Norway (CC BY 4.0), forecast for the next 6 hours. Visibility is an assumed value.")
     if "unavailable" in sources:
         st.warning("Weather could not be loaded for some roads. Typical values are used there.")
     best = best_routes(out).sort_values("breach_prob", ascending=False)
