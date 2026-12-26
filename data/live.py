@@ -15,7 +15,7 @@ USER_AGENT = "freight-delay-simulator github.com/Kumarharsh1/Multi-Source-Supply
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
 WEATHER_TTL = 3600  # weather is reused for an hour to stay within free limits
 NO_WEATHER = {"precip_6h": 0.0, "precip_24h": 0.0, "wind_6h": 15.0, "wind_24h": 18.0,
-              "vis_6h": 8.0, "vis_24h": 8.0, "temp_2m": 25.0, "rain_now": 0.0}
+              "vis_6h": 8.0, "vis_24h": 8.0, "temp_2m": 25.0, "rain_now": 0.0, "cloud": 0.0}
 _weather_cache = {}
 TOMTOM_URL = "https://api.tomtom.com/routing/1/calculateRoute/{}:{}/json"
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -60,6 +60,7 @@ def _summarise_weather(hourly, now):
         "vis_24h": past["visibility"].min() / 1000.0,
         "temp_2m": past["temperature_2m"].iloc[-1] if len(past) else None,
         "rain_now": past["precipitation"].iloc[-1] if len(past) else None,
+        "cloud": past["cloud_cover"].iloc[-1] if len(past) else None,
     }
     if any(pd.isna(v) for v in out.values()):
         raise LiveDataError("Open-Meteo: incomplete weather data")
@@ -71,7 +72,7 @@ def _open_meteo(points, now):
     data = _get_json(WEATHER_URL, {
         "latitude": ",".join(f"{lat:.2f}" for lat, _ in points),
         "longitude": ",".join(f"{lon:.2f}" for _, lon in points),
-        "hourly": "precipitation,wind_gusts_10m,visibility,temperature_2m",
+        "hourly": "precipitation,wind_gusts_10m,visibility,temperature_2m,cloud_cover",
         "past_days": 1, "forecast_days": 1, "timezone": "Asia/Kolkata",
     }, "Open-Meteo", timeout=40)
     places = data if isinstance(data, list) else [data]
@@ -86,13 +87,14 @@ def _met_norway(point):
         now_block = data["properties"]["timeseries"][0]["data"]
         wind = now_block["instant"]["details"]["wind_speed"] * 3.6  # m/s to km/h
         temp = now_block["instant"]["details"]["air_temperature"]
+        cloud = now_block["instant"]["details"].get("cloud_area_fraction", 0.0)
         rain = now_block["next_6_hours"]["details"]["precipitation_amount"]
         rain_now = now_block.get("next_1_hours", {}).get("details", {}).get("precipitation_amount", rain / 6)
     except (KeyError, IndexError):
         raise LiveDataError("MET Norway: unexpected response") from None
     return {"precip_6h": rain, "precip_24h": rain * 4, "wind_6h": wind, "wind_24h": wind,
             "vis_6h": NO_WEATHER["vis_6h"], "vis_24h": NO_WEATHER["vis_24h"], "temp_2m": temp,
-            "rain_now": rain_now, "source": "MET Norway"}
+            "rain_now": rain_now, "cloud": cloud, "source": "MET Norway"}
 
 
 def _openweather(point, api_key):
@@ -110,7 +112,8 @@ def _openweather(point, api_key):
     # the model expects 6 and 24 hour totals; these are estimates from the current rate
     return {"precip_6h": rain * 6, "precip_24h": rain * 24, "wind_6h": wind, "wind_24h": wind,
             "vis_6h": visibility, "vis_24h": visibility, "temp_2m": temp,
-            "rain_now": rain, "source": "OpenWeather"}
+            "rain_now": rain, "cloud": data.get("clouds", {}).get("all", 0.0),
+            "source": "OpenWeather"}
 
 
 def fetch_weather(points, now, api_key=""):

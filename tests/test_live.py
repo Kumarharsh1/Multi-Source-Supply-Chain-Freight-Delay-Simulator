@@ -29,7 +29,7 @@ def fake_get(url, params=None, timeout=None, headers=None):
         place = {"hourly": {
             "time": list(times), "precipitation": [1.0] * 48,
             "wind_gusts_10m": [20.0] * 48, "visibility": [24000.0] * 48,
-            "temperature_2m": [22.0] * 48}}
+            "temperature_2m": [22.0] * 48, "cloud_cover": [40.0] * 48}}
         count = len(params["latitude"].split(","))
         return Resp([place] * count if count > 1 else place)
     start, end = url.split("calculateRoute/")[1].split("/")[0].split(":")
@@ -68,7 +68,7 @@ def test_live_rows(monkeypatch):
     assert live.apply_promise(df.assign(q50=1.0, q90=2.0, q99=3.0), 2.0)["sla_hours"].nunique() == 1
     row = df.iloc[0]
     assert row["precip_6h"] == 6.0 and row["precip_24h"] == 24.0
-    assert row["vis_6h"] == 15.0
+    assert row["vis_6h"] == 15.0 and row["cloud"] == 40.0
     assert row["hub_congestion"] == pytest.approx(0.5)
     assert row["is_holiday"] == 1 and row["overnight_penalty_hr"] == 2.0
 
@@ -137,11 +137,11 @@ def test_openweather_used_when_key_given(monkeypatch):
     def fake(url, params=None, timeout=None, headers=None):
         assert "openweathermap" in url
         return Resp({"wind": {"speed": 5.0, "gust": 10.0}, "visibility": 3000,
-                     "main": {"temp": 18.0}, "rain": {"1h": 2.0}})
+                     "main": {"temp": 18.0}, "rain": {"1h": 2.0}, "clouds": {"all": 75}})
 
     monkeypatch.setattr(live.requests, "get", fake)
     df, warnings = live.build_live_shipments(baselines(), now=NOW, weather_key="w")
     assert not warnings and set(df["weather_source"]) == {"OpenWeather"}
     row = df.iloc[0]
-    assert row["rain_now"] == 2.0 and row["vis_6h"] == 3.0
+    assert row["rain_now"] == 2.0 and row["vis_6h"] == 3.0 and row["cloud"] == 75
     assert row["wind_6h"] == pytest.approx(36.0)

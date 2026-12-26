@@ -37,6 +37,10 @@ export TOMTOM_API_KEY=your_key        # Windows PowerShell: $env:TOMTOM_API_KEY=
 On Streamlit Community Cloud, add `TOMTOM_API_KEY = "your_key"` under the app's secrets.
 On Render, add it as an environment variable.
 
+The **Live road** view shows rain, wind, fog, clouds and traffic for the chosen road. Its light
+follows India time (morning, afternoon, evening, night), with buttons to preview each one, and
+scrolling over it switches between the Side, Driver and Drone views.
+
 Limitations: the delay models are trained on synthetic shipment history, loading and toll
 delays are user-set estimates, and only fixed-date national holidays apply in live mode.
 

@@ -11,7 +11,10 @@ button.on{background:#ffb703}
 #options button{border-radius:8px;text-align:left}
 #hud{left:10px;bottom:44px;min-width:230px;font-size:13px;line-height:1.6}
 #hud b.big{font-size:28px}
-#cams{right:10px;bottom:44px;display:flex;gap:6px}
+#right{position:absolute;right:10px;bottom:44px;display:flex;flex-direction:column;gap:6px;align-items:flex-end;max-width:calc(100% - 290px)}
+#right .panel{position:static;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;font-size:12px}
+#clock{font-weight:700;font-size:13px}
+@media (max-width:640px){#right{left:10px;max-width:none}#hud{bottom:170px;min-width:0;font-size:12px}#hud b.big{font-size:20px}}
 #trip{position:absolute;left:14px;right:14px;bottom:14px;height:8px;background:rgba(255,255,255,.35);border-radius:4px}
 #dot{position:absolute;top:-13px;font-size:20px;transform:translateX(-50%) scaleX(-1)}
 #err{color:#fff;padding:30px}
@@ -19,7 +22,10 @@ button.on{background:#ffb703}
 <div id="wrap">
   <div id="routes" class="panel"></div>
   <div id="hud" class="panel"></div>
-  <div id="cams" class="panel"><button data-c="side" class="on">Side</button><button data-c="chase">Driver</button><button data-c="drone">Drone</button></div>
+  <div id="right">
+    <div id="times" class="panel"><span id="clock"></span><button data-t="now" class="on">Now</button><button data-t="morning">Morning</button><button data-t="afternoon">Afternoon</button><button data-t="evening">Evening</button><button data-t="night">Night</button></div>
+    <div id="cams" class="panel"><span>Scroll to change view</span><button data-c="side" class="on">Side</button><button data-c="chase">Driver</button><button data-c="drone">Drone</button></div>
+  </div>
   <div id="trip"><span id="dot">🚚</span></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -47,7 +53,8 @@ const box = (w,h,d,c,x,y,z,p) => mesh(new THREE.BoxGeometry(w,h,d), c, x, y, z, 
 
 // ground and road
 const ground = box(500,1,300, 0x6a9c4a, 0,-.6,0);
-box(500,.1,14, 0x33363d, 0,0,0);
+const road = box(500,.1,14, 0x33363d, 0,0,0);
+road.material = new THREE.MeshPhongMaterial({color:0x33363d, specular:0x000000, shininess:60});
 box(500,.02,.18, 0xffffff, 0,.07,6.4); box(500,.02,.18, 0xffffff, 0,.07,-6.4);
 box(500,.02,.2, 0xf4b400, 0,.07,0);
 const moving = [];  // things that scroll past to give the sense of driving
@@ -89,6 +96,14 @@ function makeTruck(cabColor, cargoColor) {
 }
 const truck = makeTruck(0xe63946, 0xf1f3f6); truck.position.set(0,0,3.3);
 const headlight = new THREE.PointLight(0xfff2c0, 0, 30); headlight.position.set(8,2,0); truck.add(headlight);
+const glowing = [];  // only shown after dark
+for (const z of [-.95,.95]) {
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(.2,10,10), new THREE.MeshBasicMaterial({color:0xfff6c8}));
+  lamp.position.set(5.68,1.6,z); truck.add(lamp); glowing.push(lamp);
+}
+const beam = new THREE.Mesh(new THREE.ConeGeometry(1.7,9,20,1,true), new THREE.MeshBasicMaterial(
+  {color:0xfff2b0, transparent:true, opacity:.16, depthWrite:false, side:THREE.DoubleSide}));
+beam.rotation.z = Math.PI/2; beam.position.set(10.1,1.35,0); truck.add(beam); glowing.push(beam);
 const exhaust = [];
 for (let i=0;i<14;i++) { const p = mesh(new THREE.SphereGeometry(.22,8,8), 0x999999, 0,0,0);
   p.material.transparent = true; p.castShadow = false; p.userData.a = i/14; exhaust.push(p); }
@@ -114,9 +129,11 @@ for (let i=0;i<60;i++) {
   trees.push(g); scroll(g, 1, 200);
 }
 for (let x=-100;x<100;x+=25) { const p = new THREE.Group(); p.position.set(x,0,-8); scene.add(p);
-  box(.2,6,.2, 0x8a8f98, 0,3,0, p); box(1.6,.15,.15, 0x8a8f98, 0,5.8,0, p); scroll(p, 1, 200); }
+  box(.2,6,.2, 0x8a8f98, 0,3,0, p); box(1.6,.15,.15, 0x8a8f98, 0,5.8,0, p); scroll(p, 1, 200);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(.28,10,10), new THREE.MeshBasicMaterial({color:0xffd27a}));
+  bulb.position.set(.6,5.6,0); p.add(bulb); glowing.push(bulb); }
 const hills = [];
-for (let i=0;i<14;i++) { const h = mesh(new THREE.ConeGeometry(14+Math.random()*12, 10+Math.random()*14, 5), 0x4e7a55,
+for (let i=0;i<14;i++) { const h = mesh(new THREE.ConeGeometry(14+Math.random()*12, 8+Math.random()*10, 5), 0x4e7a55,
   -200+i*30, 3, -70-Math.random()*30); h.castShadow = false; hills.push(h); scroll(h, .12, 420); }
 
 // rain, wind streaks, clouds
@@ -128,15 +145,83 @@ function particles(n, w, h, color) {
 const rain = particles(900, .04, .7, 0x9ec9ff);
 const gusts = particles(120, 2.6, .045, 0xffffff);
 const clouds = [];
-for (let i=0;i<10;i++) { const c = new THREE.Group(); c.position.set(-90+i*20, 20+Math.random()*7, -30-Math.random()*20);
-  for (let k=0;k<4;k++) { const b = mesh(new THREE.SphereGeometry(2+Math.random()*1.6,10,10), 0xffffff, k*2.6, Math.random(), 0, c); b.castShadow=false; }
+for (let i=0;i<24;i++) { const c = new THREE.Group(); c.position.set(-100+i*8.5, 13+Math.random()*9, -45-Math.random()*30);
+  for (let k=0;k<4;k++) { const b = mesh(new THREE.SphereGeometry(1.8+Math.random()*1.6,10,10), 0xffffff, k*2.4, Math.random(), 0, c); b.castShadow=false; }
   scene.add(c); clouds.push(c); }
 
-// route selection
-let R, camMode = 'side';
-const night = DATA.hour >= 18 || DATA.hour < 6;
+// sun, moon and stars turn with the camera so every view with sky can see them
+const sky = new THREE.Group(); scene.add(sky);
+function glow(color) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), grad = g.createRadialGradient(64,64,8, 64,64,64);
+  grad.addColorStop(0, color); grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad; g.fillRect(0,0,128,128);
+  return new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c), transparent:true, depthWrite:false, fog:false}));
+}
+function orb(radius, color, halo, size) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(radius,24,24), new THREE.MeshBasicMaterial({color, fog:false})));
+  const h = glow(halo); h.scale.set(size,size,1); g.add(h); sky.add(g); return g;
+}
+const sunBall = orb(4.2, 0xffe066, 'rgba(255,224,110,.85)', 26);
+const moonBall = orb(3, 0xeef2ff, 'rgba(190,205,255,.55)', 14);
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(
+  Array.from({length:350}, () => [-170+Math.random()*340, 6+Math.random()*80, -170]).flat(), 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color:0xffffff, size:2, sizeAttenuation:false, fog:false}));
+sky.add(stars);
+
+// time of day (India time) and route selection
+let R, camMode = 'side', timeMode = 'now';
 const num = (v, d=0) => v === null || v === undefined ? d : v;
 const dur = h => { const m = Math.round(h*60); return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'; };
+const preview = {morning:8, afternoon:14, evening:18.2, night:1};
+function indiaHour() { const d = new Date(Date.now() + 5.5*3600e3); return d.getUTCHours() + d.getUTCMinutes()/60; }
+const hourNow = () => timeMode === 'now' ? indiaHour() : preview[timeMode];
+const period = h => h < 6 ? 'Night' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening';
+// hour, sky colour, ambient light, sunlight
+const skyKeys = [[0,0x071229,.34,.14],[5.99,0x0b1a36,.36,.15],[6,0xf6b98a,.6,.45],[8,0xa9d6f2,.78,.75],
+  [12,0x6fbcf5,.88,1],[16,0x86c6f3,.84,.9],[17.99,0xc3c4d8,.74,.65],[18,0xf08a55,.62,.45],
+  [19,0x584a75,.46,.22],[20,0x0d1c38,.36,.15],[24,0x071229,.34,.14]];
+function skyAt(h) {
+  const i = Math.max(1, skyKeys.findIndex(k => k[0] >= h)), a = skyKeys[i-1], b = skyKeys[i];
+  const f = (h - a[0]) / (b[0] - a[0] || 1), mix = n => a[n] + (b[n]-a[n])*f;
+  return {color: new THREE.Color(a[1]).lerp(new THREE.Color(b[1]), f), hemi: mix(2), sun: mix(3)};
+}
+function applyScene() {
+  const h = hourNow(), day = h >= 6 && h < 18, dark = !day, base = skyAt(h);
+  const known = R.weather !== 'unavailable', cloud = known ? num(R.cloud) : 30;
+  const wet = R.precip >= 0.1, vis = num(R.visibility, 15), foggy = vis < 4, windy = R.wind >= 30;
+  const grey = new THREE.Color(h >= 19 || h < 6 ? 0x1b2332 : 0x93a2b5);
+  const color = base.color.lerp(grey, wet ? .8 : cloud/100*.55);
+  if (foggy) color.lerp(new THREE.Color(dark ? 0x3a4150 : 0xc3cad3), .8);
+  scene.background = color;
+  scene.fog = new THREE.Fog(color, 15 + vis*2, 60 + vis*14);       // low visibility = thick fog
+  const overcast = wet || foggy || cloud >= 85;
+  hemi.intensity = base.hemi; sun.intensity = base.sun * (overcast ? .4 : 1 - cloud/250);
+  sun.color.set(h >= 18 || (h >= 6 && h < 7.5) ? 0xffb37a : h < 6 ? 0x9db4ff : 0xfff4dd);
+  const progress = day ? (h-6)/12 : (h < 6 ? h+6 : h-18)/12, height = Math.sin(Math.PI*(.08 + .84*progress));
+  sun.position.set(-30 + 60*progress, 15 + 30*height, 25);
+  const x = -60 + 120*progress, y = 11 + 17*height;
+  sunBall.position.set(x, y, -150); moonBall.position.set(x, y, -150);
+  sunBall.visible = day && !overcast; moonBall.visible = dark && !overcast;
+  stars.visible = dark && !overcast && cloud < 60;
+  headlight.intensity = dark ? 2 : foggy ? 1.4 : 0;
+  glowing.forEach(o => o.visible = dark || foggy);
+  ground.material.color.set(R.name.startsWith('Ranchi') ? 0x5d8a3c : 0x6a9c4a);
+  road.material.color.set(wet ? 0x1b1f27 : 0x33363d); road.material.specular.set(wet ? 0x8899aa : 0x000000);
+  const shown = wet ? 24 : Math.round(cloud/100*24);
+  const tint = new THREE.Color(wet ? 0x8792a3 : 0xffffff).multiplyScalar(dark ? .35 : 1);
+  clouds.forEach((c,k) => { c.visible = (k*7) % 24 < shown; c.children.forEach(b => b.material.color.copy(tint)); });
+  rain.forEach((p,k) => p.visible = wet && k < 250 + R.precip*400);
+  gusts.forEach((p,k) => p.visible = k < R.wind*2);
+  const now = indiaHour(), mins = String(Math.floor((now % 1)*60 + .001)).padStart(2,'0');
+  document.getElementById('clock').textContent = timeMode === 'now'
+    ? '🕒 ' + (Math.floor(now)%12 || 12) + ':' + mins + (now < 12 ? ' AM' : ' PM') + ' IST · ' + period(now)
+    : '👁 Preview: ' + period(h);
+  const sign = !known ? '' : wet ? '🌧 Rain' : foggy ? '🌫 Fog' : cloud >= 60 ? '☁️ Cloudy' : day ? '☀️ Sunny' : '🌙 Clear';
+  document.getElementById('condition').textContent = sign + (windy && known ? ' · 💨 Windy' : '');
+}
 function select(i, id) {
   const corridor = DATA.routes[i];
   R = corridor.options.find(o => o.id === (id || corridor.best)) || corridor.options[0];
@@ -148,15 +233,7 @@ function select(i, id) {
     b.textContent = 'Route '+o.id+(o.roads ? ' · '+o.roads : '')+(o.km ? ' · '+Math.round(o.km)+' km' : '')+
       (o.drive ? ' · '+dur(o.drive)+' drive' : '')+(o.id === corridor.best && corridor.options.length > 1 ? ' ★ fastest' : '');
     b.classList.toggle('on', o === R); b.onclick = () => select(i, o.id); list.appendChild(b); });
-  const wet = R.precip >= 0.1, vis = num(R.visibility, 15);
-  const sky = night ? 0x0b1a33 : wet ? 0x8b9bb0 : vis < 4 ? 0xbfc6cf : 0x8ecdf5;
-  scene.background = new THREE.Color(sky);
-  scene.fog = new THREE.Fog(sky, 15 + vis*2, 60 + vis*14);       // low visibility = thick fog
-  hemi.intensity = night ? .45 : .85; sun.intensity = night ? .2 : wet ? .45 : .85;
-  headlight.intensity = night || vis < 4 ? 1.6 : 0;
-  ground.material.color.set(R.name.startsWith('Ranchi') ? 0x5d8a3c : 0x6a9c4a);
-  rain.forEach((p,k) => p.visible = wet && k < 250 + R.precip*400);
-  gusts.forEach((p,k) => p.visible = k < R.wind*2);
+  const vis = num(R.visibility, 15);
   const busy = Math.round(3 + num(R.congestion, .5)*11);
   cars.forEach((c,k) => c.visible = k < busy);
   const traffic = R.delay === null ? 'not available' : '+' + dur(R.delay);
@@ -165,19 +242,38 @@ function select(i, id) {
     '<div>'+R.name.replace('-',' → ')+' · Route '+R.id+(R.roads ? ' ('+R.roads+')' : '')+'</div><b class="big" style="color:'+color+'">'+Math.round(R.late*100)+'%</b> chance late<br>'+
     'Expected '+dur(R.expected)+' · promised '+dur(R.promised)+'<br>'+
     (R.weather === 'unavailable' ? 'Weather unavailable' :
-      '🌧 '+R.precip.toFixed(1)+' mm/h · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km')+' · 🚦 '+traffic;
+      '<span id="condition"></span><br>🌧 '+R.precip.toFixed(1)+' mm/h · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km')+' · 🚦 '+traffic;
+  if (R.weather === 'unavailable') document.getElementById('hud').insertAdjacentHTML('beforeend', '<span id="condition" hidden></span>');
+  applyScene();
 }
 DATA.routes.forEach((r,i) => { const b = document.createElement('button'); b.textContent = r.name.replace('-',' → ');
   b.onclick = () => select(i); document.getElementById('routes').appendChild(b); });
 const options = document.createElement('div'); options.id = 'options'; document.getElementById('routes').appendChild(options);
-document.querySelectorAll('#cams button').forEach(b => b.onclick = () => {
-  camMode = b.dataset.c; document.querySelectorAll('#cams button').forEach(x => x.classList.toggle('on', x===b)); });
-const views = { side:[[6,7,27],[0,2.5,0]], chase:[[-19,8,4.5],[8,2,2]], drone:[[-4,34,24],[2,0,0]] };
-const look = new THREE.Vector3(0,2.5,0); camera.position.set(...views.side[0]);
+const order = ['side','chase','drone'];
+function setView(mode) { camMode = mode;
+  document.querySelectorAll('#cams button').forEach(b => b.classList.toggle('on', b.dataset.c === mode)); }
+document.querySelectorAll('#cams button').forEach(b => b.onclick = () => setView(b.dataset.c));
+document.querySelectorAll('#times button').forEach(b => b.onclick = () => { timeMode = b.dataset.t;
+  document.querySelectorAll('#times button').forEach(x => x.classList.toggle('on', x === b)); applyScene(); });
+let turned = 0, pushed = 0, last = 0;
+wrap.addEventListener('wheel', e => {
+  if (e.ctrlKey || !e.deltaY) return;                     // leave pinch and zoom alone
+  const at = performance.now();
+  if (at - turned < 600) { e.preventDefault(); return; }  // one view per scroll gesture
+  const next = order.indexOf(camMode) + Math.sign(e.deltaY);
+  if (next < 0 || next >= order.length) return;           // at the last view the page scrolls on
+  e.preventDefault();
+  if (at - last > 300 || Math.sign(pushed) !== Math.sign(e.deltaY)) pushed = 0;
+  last = at; pushed += e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+  if (Math.abs(pushed) >= 40) { setView(order[next]); turned = at; pushed = 0; }
+}, {passive:false});
+const views = { side:[[6,7,27],[0,4.5,0]], chase:[[-19,8,4.5],[8,2,2]], drone:[[-4,34,24],[2,0,0]] };
+const look = new THREE.Vector3(0,4.5,0); camera.position.set(...views.side[0]);
 
 function resize() { const w = wrap.clientWidth, h = wrap.clientHeight; if (!w || !h) return;
   renderer.setSize(w,h); camera.aspect = w/h; camera.fov = w < 700 ? 62 : 45; camera.updateProjectionMatrix(); }
 new ResizeObserver(resize).observe(wrap); resize(); select(0);
+setInterval(applyScene, 30000);
 
 const clock = new THREE.Clock(); let t = 0, trip = 0;
 function frame() {
@@ -191,14 +287,16 @@ function frame() {
     p.position.set(truck.position.x + 2.6 - a*(6+speed*.3), 4.4 + a*2, 2 + Math.sin(a*9)*.2);
     p.scale.setScalar(.5 + a*2.5); p.material.opacity = .5*(1-a); });
   cars.forEach((c,k) => { c.position.x -= (speed*.6 + 3)*dt; if (c.position.x < -63) c.position.x += 126; });
-  trees.forEach((g,k) => g.rotation.z = -wind*.035 - Math.sin(t*(2+wind) + k)*.012*wind);
+  trees.forEach((g,k) => g.rotation.z = -wind*.05 - Math.sin(t*(2+wind) + k)*.018*wind);
   rain.forEach(p => { p.position.y -= 28*dt; p.position.x -= (speed*.4 + wind*4)*dt; p.rotation.z = -.15 - wind*.06;
     if (p.position.y < 0) p.position.y += 22; if (p.position.x < -45) p.position.x += 90; });
   gusts.forEach(p => { p.position.x -= (8 + R.wind)*dt; if (p.position.x < -45) p.position.x += 90; });
-  clouds.forEach(c => { c.position.x -= (.6 + wind)*dt; if (c.position.x < -100) c.position.x += 200; });
+  clouds.forEach(c => { c.position.x -= (.6 + wind*1.6)*dt; if (c.position.x < -100) c.position.x += 200; });
   const [pos, target] = views[camMode];
   camera.position.lerp(new THREE.Vector3(...pos), .05); look.lerp(new THREE.Vector3(...target), .05); camera.lookAt(look);
   trip = (trip + dt*speed/600) % 1; document.getElementById('dot').style.left = (trip*100) + '%';
+  sky.position.copy(camera.position);
+  sky.rotation.y = Math.atan2(camera.position.x - look.x, camera.position.z - look.z);
   renderer.render(scene, camera); requestAnimationFrame(frame);
 }
 frame();

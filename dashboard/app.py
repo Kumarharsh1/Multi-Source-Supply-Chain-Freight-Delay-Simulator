@@ -168,8 +168,9 @@ def live_view():
     road, cards, map_tab, table, about = st.tabs(["🎬 Live road", "Routes", "Map", "All numbers", "What is this?"])
     with road:
         st.iframe(scene_html(out), height=680)
-        st.caption("Rain, wind, fog and traffic follow the live data. The truck's movement is an "
-                   "illustration, not GPS tracking.")
+        st.caption("Rain, wind, fog, clouds and traffic follow the live data, and the light follows "
+                   "India time. Scroll over the scene to change the view. The truck's movement is "
+                   "an illustration, not GPS tracking.")
     with cards:
         columns = st.columns(2)
         for i, r in enumerate(best.itertuples()):
