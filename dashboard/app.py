@@ -1,12 +1,13 @@
 """Streamlit control room for the freight delay simulator."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import math
 import numpy as np
 import pandas as pd
 import streamlit as st
 from config import DATA_DIR, ARTIFACTS_DIR
 from models.predict import predict
-from data.live import apply_promise, build_live_shipments, get_api_key
+from data.live import apply_promise, best_routes, build_live_shipments, get_api_key
 from config import COORDS
 import pydeck as pdk
 from dashboard.scene import scene_html
@@ -51,35 +52,51 @@ def hours(h):
     m = int(round(h * 60))
     return f"{m // 60}h {m % 60:02d}m"
 
-def route_card(r):
+def route_card(r, options):
     level, color = risk_level(r.breach_prob)
     traffic = "traffic not available" if pd.isna(r.traffic_delay_hr) else f"traffic +{hours(r.traffic_delay_hr)}"
+    via = f"Fastest now: Route {r.route}" + (f" via {r.roads}" if r.roads else "")
+    drive = "" if pd.isna(r.live_travel_hr) else f" · {r.route_km:,.0f} km · {hours(r.live_travel_hr)} drive"
     return f"""<div class="card" style="--c:{color}">
 <h4>{r.corridor.replace("-", " → ")}</h4><span class="badge">{level}</span>
+<div class="muted">{via}{drive} · {options} road option(s)</div>
 <div class="big">{r.breach_prob:.0%} <span class="muted">chance of being late</span></div>
 <div class="bar"><div style="width:{r.breach_prob:.0%}"></div></div>
 <div class="muted">Expected <b>{hours(r.q50)}</b> · promised <b>{hours(r.sla_hours)}</b></div>
 <div class="muted">🌧 {r.precip_6h:.1f} mm · 💨 {r.wind_6h:.0f} km/h · 👁 {r.vis_6h:.1f} km · 🚦 {traffic}</div>
 <div class="act">{ACTIONS[r.recommended_policy]}</div></div>"""
 
+def option_table(rows):
+    return pd.DataFrame([{
+        "Route": r.route, "Roads": r.roads or "not available",
+        "Distance (km)": None if pd.isna(r.route_km) else round(r.route_km),
+        "Drive now": "not available" if pd.isna(r.live_travel_hr) else hours(r.live_travel_hr),
+        "Traffic delay": "not available" if pd.isna(r.traffic_delay_hr) else hours(r.traffic_delay_hr),
+        "Rain (mm)": round(r.precip_6h, 1), "Wind (km/h)": round(r.wind_6h),
+        "Visibility (km)": round(r.vis_6h, 1), "Chance late": f"{r.breach_prob:.0%}",
+    } for r in rows.sort_values("route").itertuples()])
+
 def route_map(out):
-    rows = []
-    for r in out.itertuples():
-        origin, dest = r.corridor.split("-")
-        color = risk_level(r.breach_prob)[1].lstrip("#")
-        rows.append({
-            "name": r.corridor, "late": f"{r.breach_prob:.0%}",
-            "from": [COORDS[origin][1], COORDS[origin][0]], "to": [COORDS[dest][1], COORDS[dest][0]],
-            "color": [int(color[i:i+2], 16) for i in (0, 2, 4)],
-        })
+    corridor = st.selectbox("Choose a corridor", sorted(out["corridor"].unique()),
+                            format_func=lambda c: c.replace("-", " → "))
+    rows = out[out["corridor"] == corridor]
+    st.dataframe(option_table(rows), hide_index=True)
+    palette = {"A": [29, 95, 168], "B": [217, 119, 6], "C": [124, 58, 237]}
+    lines = [{"name": f"Route {r.route} {r.roads}", "color": palette[r.route],
+              "path": [[lon, lat] for lat, lon in r.path]} for r in rows.sort_values("route").itertuples()]
+    origin, dest = (COORDS[c] for c in corridor.split("-"))
+    ends = [{"position": [p[1], p[0]]} for p in (origin, dest)]
+    span = max(abs(origin[0] - dest[0]), abs(origin[1] - dest[1]), 1)
     layers = [
-        pdk.Layer("LineLayer", rows, get_source_position="from", get_target_position="to",
-                  get_color="color", get_width=5, pickable=True),
-        pdk.Layer("ScatterplotLayer", rows, get_position="to", get_fill_color="color", get_radius=22000),
+        pdk.Layer("PathLayer", lines[::-1], get_path="path", get_color="color",
+                  width_min_pixels=4, pickable=True),
+        pdk.Layer("ScatterplotLayer", ends, get_position="position", get_fill_color=[185, 28, 28],
+                  radius_min_pixels=7),
     ]
-    st.pydeck_chart(pdk.Deck(layers=layers, map_style=None, tooltip={"text": "{name}: {late} late"},
-                             initial_view_state=pdk.ViewState(latitude=21.5, longitude=79, zoom=3.9)))
-    st.caption("Lines join origin and destination (not the road path). Green: low risk. Amber: watch. Red: high risk.")
+    view = pdk.ViewState(latitude=(origin[0] + dest[0]) / 2, longitude=(origin[1] + dest[1]) / 2,
+                         zoom=max(4, 8 - math.log2(span)))
+    st.pydeck_chart(pdk.Deck(layers=layers, map_style=None, initial_view_state=view, tooltip={"text": "{name}"}))
+    st.caption("Blue: Route A. Orange: Route B. Purple: Route C. Without traffic data the line is only approximate.")
 
 def ensure_built():
     """First run on a fresh deploy: build the training data and models."""
@@ -126,28 +143,29 @@ def live_view():
         st.error("No live data available. Check the connection and try Refresh.")
         return
     out = optimize(apply_promise(predict(live), promise))
-    out = out.sort_values("breach_prob", ascending=False)
+    best = best_routes(out).sort_values("breach_prob", ascending=False)
 
-    worst = out.iloc[0]
+    worst = best.iloc[0]
     a, b, c = st.columns(3)
-    a.metric("Routes checked", len(out))
-    b.metric("Routes at high risk", int((out["breach_prob"] >= 0.65).sum()))
-    c.metric("Riskiest route", worst["corridor"].replace("-", " → "))
+    a.metric("Road options checked", len(out))
+    b.metric("Corridors at high risk", int((best["breach_prob"] >= 0.65).sum()))
+    c.metric("Riskiest corridor", worst["corridor"].replace("-", " → "))
     st.caption(f"Updated {out['dispatch_time'].iloc[0]:%d %b %Y, %H:%M} IST")
 
     road, cards, map_tab, table, about = st.tabs(["🎬 Live road", "Routes", "Map", "All numbers", "What is this?"])
     with road:
-        st.iframe(scene_html(out), height=620)
+        st.iframe(scene_html(out), height=680)
         st.caption("Rain, wind, fog and traffic follow the live data. The truck's movement is an "
                    "illustration, not GPS tracking.")
     with cards:
         columns = st.columns(2)
-        for i, r in enumerate(out.itertuples()):
-            columns[i % 2].markdown(route_card(r), unsafe_allow_html=True)
+        for i, r in enumerate(best.itertuples()):
+            count = int((out["corridor"] == r.corridor).sum())
+            columns[i % 2].markdown(route_card(r, count), unsafe_allow_html=True)
     with map_tab:
         route_map(out)
     with table:
-        st.dataframe(out[["corridor","precip_6h","wind_6h","vis_6h","traffic_delay_hr","traffic_source",
+        st.dataframe(out[["corridor","route","roads","route_km","live_travel_hr","precip_6h","wind_6h","vis_6h","traffic_delay_hr","traffic_source",
                           "sla_hours","q50","q90","breach_prob","recommended_policy","expected_cost"]],
                      hide_index=True)
     with about:

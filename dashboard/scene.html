@@ -7,6 +7,8 @@ canvas{display:block}
 #routes{top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px}
 button{border:0;border-radius:18px;padding:6px 12px;cursor:pointer;background:#fff;color:#14233a;font-size:12px;font-weight:600}
 button.on{background:#ffb703}
+#options{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+#options button{border-radius:8px;text-align:left}
 #hud{left:10px;bottom:44px;min-width:230px;font-size:13px;line-height:1.6}
 #hud b.big{font-size:28px}
 #cams{right:10px;bottom:44px;display:flex;gap:6px}
@@ -135,9 +137,17 @@ let R, camMode = 'side';
 const night = DATA.hour >= 18 || DATA.hour < 6;
 const num = (v, d=0) => v === null || v === undefined ? d : v;
 const dur = h => { const m = Math.round(h*60); return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'; };
-function select(i) {
-  R = DATA.routes[i];
-  document.querySelectorAll('#routes button').forEach((b,k) => b.classList.toggle('on', k===i));
+function select(i, id) {
+  const corridor = DATA.routes[i];
+  R = corridor.options.find(o => o.id === (id || corridor.best)) || corridor.options[0];
+  R.name = corridor.name;
+  document.querySelectorAll('#routes > button').forEach((b,k) => b.classList.toggle('on', k===i));
+  const list = document.getElementById('options');
+  list.textContent = corridor.options.length > 1 ? 'Choose a road:' : 'Only one road available:';
+  corridor.options.forEach(o => { const b = document.createElement('button');
+    b.textContent = 'Route '+o.id+(o.roads ? ' · '+o.roads : '')+(o.km ? ' · '+Math.round(o.km)+' km' : '')+
+      (o.drive ? ' · '+dur(o.drive)+' drive' : '')+(o.id === corridor.best && corridor.options.length > 1 ? ' ★ fastest' : '');
+    b.classList.toggle('on', o === R); b.onclick = () => select(i, o.id); list.appendChild(b); });
   const wet = R.precip > 0.2, vis = num(R.visibility, 15);
   const sky = night ? 0x0b1a33 : wet ? 0x8b9bb0 : vis < 4 ? 0xbfc6cf : 0x8ecdf5;
   scene.background = new THREE.Color(sky);
@@ -152,12 +162,13 @@ function select(i) {
   const traffic = R.delay === null ? 'not available' : '+' + dur(R.delay);
   const color = R.late < .35 ? '#4ade80' : R.late < .65 ? '#fbbf24' : '#f87171';
   document.getElementById('hud').innerHTML =
-    '<div>'+R.name.replace('-',' → ')+'</div><b class="big" style="color:'+color+'">'+Math.round(R.late*100)+'%</b> chance late<br>'+
+    '<div>'+R.name.replace('-',' → ')+' · Route '+R.id+(R.roads ? ' ('+R.roads+')' : '')+'</div><b class="big" style="color:'+color+'">'+Math.round(R.late*100)+'%</b> chance late<br>'+
     'Expected '+dur(R.expected)+' · promised '+dur(R.promised)+'<br>'+
     '🌧 '+R.precip.toFixed(1)+' mm · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km · 🚦 '+traffic;
 }
 DATA.routes.forEach((r,i) => { const b = document.createElement('button'); b.textContent = r.name.replace('-',' → ');
   b.onclick = () => select(i); document.getElementById('routes').appendChild(b); });
+const options = document.createElement('div'); options.id = 'options'; document.getElementById('routes').appendChild(options);
 document.querySelectorAll('#cams button').forEach(b => b.onclick = () => {
   camMode = b.dataset.c; document.querySelectorAll('#cams button').forEach(x => x.classList.toggle('on', x===b)); });
 const views = { side:[[6,7,27],[0,2.5,0]], chase:[[-19,8,4.5],[8,2,2]], drone:[[-4,34,24],[2,0,0]] };

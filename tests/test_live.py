@@ -26,12 +26,27 @@ class Resp:
 def fake_get(url, params=None, timeout=None):
     if "open-meteo" in url:
         times = pd.date_range("2026-12-24", periods=48, freq="h").strftime("%Y-%m-%dT%H:%M")
-        return Resp({"hourly": {
+        place = {"hourly": {
             "time": list(times), "precipitation": [1.0] * 48,
             "wind_gusts_10m": [20.0] * 48, "visibility": [24000.0] * 48,
-            "temperature_2m": [22.0] * 48}})
-    return Resp({"routes": [{"summary": {
-        "travelTimeInSeconds": 12500, "noTrafficTravelTimeInSeconds": 10000}}]})
+            "temperature_2m": [22.0] * 48}}
+        count = len(params["latitude"].split(","))
+        return Resp([place] * count if count > 1 else place)
+    start, end = url.split("calculateRoute/")[1].split("/")[0].split(":")
+    a, b = ([float(x) for x in p.split(",")] for p in (start, end))
+
+    def route(bend, seconds, road):
+        mid = {"latitude": (a[0] + b[0]) / 2 + bend, "longitude": (a[1] + b[1]) / 2 - bend}
+        return {
+            "summary": {"lengthInMeters": 500000 + int(bend * 50000), "travelTimeInSeconds": seconds,
+                        "noTrafficTravelTimeInSeconds": 10000},
+            "legs": [{"points": [{"latitude": a[0], "longitude": a[1]}, mid,
+                                 {"latitude": b[0], "longitude": b[1]}]}],
+            "guidance": {"instructions": [{"routeOffsetInMeters": 0, "roadNumbers": [road]},
+                                          {"routeOffsetInMeters": 400000}]},
+        }
+
+    return Resp({"routes": [route(0, 12500, "NH48"), route(1.2, 13500, "NH52")]})
 
 
 def baselines():
@@ -42,7 +57,10 @@ def baselines():
 def test_live_rows(monkeypatch):
     monkeypatch.setattr(live.requests, "get", fake_get)
     df, warnings = live.build_live_shipments(baselines(), "k", now=NOW)
-    assert not warnings and len(df) == len(CORRIDORS)
+    assert not warnings and len(df) == 2 * len(CORRIDORS)
+    assert list(df["roads"][:2]) == ["NH48", "NH52"]
+    assert len(live.best_routes(df)) == len(CORRIDORS)
+    assert live.apply_promise(df.assign(q50=1.0, q90=2.0, q99=3.0), 2.0)["sla_hours"].nunique() == 1
     row = df.iloc[0]
     assert row["precip_6h"] == 6.0 and row["precip_24h"] == 24.0
     assert row["vis_6h"] == 15.0
