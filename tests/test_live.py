@@ -1,0 +1,68 @@
+"""Offline tests: HTTP calls are replaced with fake responses."""
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pandas as pd
+import pytest
+import requests
+
+from config import CORRIDORS
+from data import live
+
+NOW = datetime(2026, 12, 25, 20, 0, tzinfo=live.IST)
+
+
+class Resp:
+    def __init__(self, data, status=200):
+        self.data, self.status_code = data, status
+
+    def json(self):
+        return self.data
+
+
+def fake_get(url, params=None, timeout=None):
+    if "open-meteo" in url:
+        times = pd.date_range("2026-12-24", periods=48, freq="h").strftime("%Y-%m-%dT%H:%M")
+        return Resp({"hourly": {
+            "time": list(times), "precipitation": [1.0] * 48,
+            "wind_gusts_10m": [20.0] * 48, "visibility": [24000.0] * 48,
+            "temperature_2m": [22.0] * 48}})
+    return Resp({"routes": [{"summary": {
+        "travelTimeInSeconds": 12500, "noTrafficTravelTimeInSeconds": 10000}}]})
+
+
+def baselines():
+    return pd.DataFrame([{"corridor": c[0], "distance_km": 500.0, "base_duration_hr": 10.0}
+                         for c in CORRIDORS])
+
+
+def test_live_rows(monkeypatch):
+    monkeypatch.setattr(live.requests, "get", fake_get)
+    df, warnings = live.build_live_shipments(baselines(), "k", now=NOW)
+    assert not warnings and len(df) == len(CORRIDORS)
+    row = df.iloc[0]
+    assert row["precip_6h"] == 6.0 and row["precip_24h"] == 24.0
+    assert row["vis_6h"] == 15.0
+    assert row["hub_congestion"] == pytest.approx(0.5)
+    assert row["is_holiday"] == 1 and row["overnight_penalty_hr"] == 2.0
+
+
+def test_errors_do_not_leak_key(monkeypatch):
+    def boom(url, params=None, timeout=None):
+        if "tomtom" in url:
+            raise requests.ConnectionError(f"{url}?key=SECRET")
+        return fake_get(url, params)
+
+    monkeypatch.setattr(live.requests, "get", boom)
+    df, warnings = live.build_live_shipments(baselines(), "SECRET", now=NOW)
+    assert len(df) == len(CORRIDORS) and warnings
+    assert "SECRET" not in " ".join(warnings)
+
+
+def test_weather_failure_skips_corridor(monkeypatch):
+    monkeypatch.setattr(live.requests, "get", lambda *a, **k: Resp({}, 500))
+    df, warnings = live.build_live_shipments(baselines(), now=NOW)
+    assert df.empty and len(warnings) == len(CORRIDORS)

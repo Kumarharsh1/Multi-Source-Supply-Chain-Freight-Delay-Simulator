@@ -20,6 +20,32 @@ python scripts/build_data.py
 python scripts/train_models.py
 ```
 
+## Live mode
+
+| Signal | Source | Key |
+|---|---|---|
+| Weather | Open-Meteo forecast API | none (free for non-commercial use) |
+| Traffic (truck routing) | TomTom Routing API | free, from https://developer.tomtom.com |
+
+Set the key as an environment variable, never in the code:
+
+```bash
+export TOMTOM_API_KEY=your_key        # Windows PowerShell: $env:TOMTOM_API_KEY="your_key"
+```
+
+On Streamlit Community Cloud, add `TOMTOM_API_KEY = "your_key"` under the app's secrets.
+On Render, add it as an environment variable.
+
+Limitations: the delay models are trained on synthetic shipment history, loading and toll
+delays are user-set estimates, and only fixed-date national holidays apply in live mode.
+
+## Tests
+
+```bash
+pip install pytest
+pytest
+```
+
 ## Run dashboard
 
 ```bash

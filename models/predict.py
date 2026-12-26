@@ -28,6 +28,9 @@ def predict(df):
     q50 = qmodels["0.5"].predict(X)
     q90 = qmodels["0.9"].predict(X)
     q99 = qmodels["0.99"].predict(X)
+    # separately trained quantile models can cross; keep q50 <= q90 <= q99
+    q90 = np.maximum(q90, q50)
+    q99 = np.maximum(q99, q90)
     out = df.copy()
     out["breach_prob"] = prob
     out["q50"] = q50
