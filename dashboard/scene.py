@@ -19,6 +19,7 @@ def scene_html(out):
             "id": r.route, "roads": r.roads, "km": _num(r.route_km), "drive": _num(r.live_travel_hr),
             "late": _num(r.breach_prob), "expected": _num(r.q50), "promised": _num(r.sla_hours),
             "precip": _num(r.precip_6h), "wind": _num(r.wind_6h), "visibility": _num(r.vis_6h),
+            "weather": r.weather_source,
             "delay": _num(r.traffic_delay_hr), "congestion": _num(r.hub_congestion),
         } for r in group.sort_values("route").itertuples()],
         "best": best_routes(group)["route"].iloc[0],

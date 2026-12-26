@@ -55,6 +55,8 @@ def hours(h):
 def route_card(r, options):
     level, color = risk_level(r.breach_prob)
     traffic = "traffic not available" if pd.isna(r.traffic_delay_hr) else f"traffic +{hours(r.traffic_delay_hr)}"
+    weather = ("weather unavailable" if r.weather_source == "unavailable" else
+               f"🌧 {r.precip_6h:.1f} mm · 💨 {r.wind_6h:.0f} km/h · 👁 {r.vis_6h:.1f} km")
     via = f"Fastest now: Route {r.route}" + (f" via {r.roads}" if r.roads else "")
     drive = "" if pd.isna(r.live_travel_hr) else f" · {r.route_km:,.0f} km · {hours(r.live_travel_hr)} drive"
     return f"""<div class="card" style="--c:{color}">
@@ -63,7 +65,7 @@ def route_card(r, options):
 <div class="big">{r.breach_prob:.0%} <span class="muted">chance of being late</span></div>
 <div class="bar"><div style="width:{r.breach_prob:.0%}"></div></div>
 <div class="muted">Expected <b>{hours(r.q50)}</b> · promised <b>{hours(r.sla_hours)}</b></div>
-<div class="muted">🌧 {r.precip_6h:.1f} mm · 💨 {r.wind_6h:.0f} km/h · 👁 {r.vis_6h:.1f} km · 🚦 {traffic}</div>
+<div class="muted">{weather} · 🚦 {traffic}</div>
 <div class="act">{ACTIONS[r.recommended_policy]}</div></div>"""
 
 def option_table(rows):
@@ -73,7 +75,7 @@ def option_table(rows):
         "Drive now": "not available" if pd.isna(r.live_travel_hr) else hours(r.live_travel_hr),
         "Traffic delay": "not available" if pd.isna(r.traffic_delay_hr) else hours(r.traffic_delay_hr),
         "Rain (mm)": round(r.precip_6h, 1), "Wind (km/h)": round(r.wind_6h),
-        "Visibility (km)": round(r.vis_6h, 1), "Chance late": f"{r.breach_prob:.0%}",
+        "Visibility (km)": round(r.vis_6h, 1), "Chance late": f"{r.breach_prob:.0%}", "Weather from": r.weather_source,
     } for r in rows.sort_values("route").itertuples()])
 
 def route_map(out):
@@ -143,6 +145,11 @@ def live_view():
         st.error("No live data available. Check the connection and try Refresh.")
         return
     out = optimize(apply_promise(predict(live), promise))
+    sources = set(out["weather_source"])
+    if "MET Norway" in sources:
+        st.info("Weather is from MET Norway (CC BY 4.0): coming-hours forecast; visibility is assumed.")
+    if "unavailable" in sources:
+        st.warning("Weather could not be loaded for some roads. Typical values are used there.")
     best = best_routes(out).sort_values("breach_prob", ascending=False)
 
     worst = best.iloc[0]
@@ -165,14 +172,14 @@ def live_view():
     with map_tab:
         route_map(out)
     with table:
-        st.dataframe(out[["corridor","route","roads","route_km","live_travel_hr","precip_6h","wind_6h","vis_6h","traffic_delay_hr","traffic_source",
+        st.dataframe(out[["corridor","route","roads","route_km","live_travel_hr","precip_6h","wind_6h","vis_6h","traffic_delay_hr","traffic_source","weather_source",
                           "sla_hours","q50","q90","breach_prob","recommended_policy","expected_cost"]],
                      hide_index=True)
     with about:
         st.markdown("""
 **Who it is for:** a dispatch planner deciding how to send goods today.
 
-1. Reads **live weather** (Open-Meteo) and **live truck traffic** (TomTom) for each route.
+1. Reads **live weather** (Open-Meteo, with MET Norway as backup) and **live truck traffic** (TomTom) for each route.
 2. A machine-learning model estimates the **travel time**.
 3. It compares that with the **time promised** to the customer.
 4. It suggests the **cheapest sensible action**, counting late penalties.

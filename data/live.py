@@ -9,6 +9,13 @@ import requests
 from config import COORDS, CORRIDORS
 
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+BACKUP_WEATHER_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+# MET Norway requires callers to identify themselves
+USER_AGENT = "freight-delay-simulator github.com/Kumarharsh1/Multi-Source-Supply-Chain-Freight-Delay-Simulator"
+WEATHER_TTL = 3600  # weather is reused for an hour to stay within free limits
+NO_WEATHER = {"precip_6h": 0.0, "precip_24h": 0.0, "wind_6h": 15.0, "wind_24h": 18.0,
+              "vis_6h": 8.0, "vis_24h": 8.0, "temp_2m": 25.0}
+_weather_cache = {}
 TOMTOM_URL = "https://api.tomtom.com/routing/1/calculateRoute/{}:{}/json"
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -20,20 +27,20 @@ class LiveDataError(RuntimeError):
     """A live source failed. Messages never contain the request URL or API key."""
 
 
-def _get_json(url, params, source, timeout=20):
+def _get_json(url, params, source, timeout=20, headers=None):
     error = ""
     for attempt in range(3):
         if attempt:
             time.sleep(attempt)  # brief outages (e.g. HTTP 503) usually clear quickly
         try:
-            r = requests.get(url, params=params, timeout=timeout)
+            r = requests.get(url, params=params, timeout=timeout, headers=headers)
         except requests.RequestException as e:
             error = type(e).__name__
             continue
         if r.status_code == 200:
             return r.json()
         error = f"HTTP {r.status_code}"
-        if r.status_code != 429 and r.status_code < 500:
+        if r.status_code < 500:  # repeating a refused or rate-limited call only makes it worse
             break
     raise LiveDataError(f"{source}: {error}")
 
@@ -57,21 +64,69 @@ def _summarise_weather(hourly, now):
     return out
 
 
-def path_weather(points, now):
-    """Worst conditions at several (lat, lon) points along a road, in one request."""
+def _open_meteo(points, now):
+    """All points in a single request."""
     data = _get_json(WEATHER_URL, {
-        "latitude": ",".join(f"{lat:.3f}" for lat, _ in points),
-        "longitude": ",".join(f"{lon:.3f}" for _, lon in points),
+        "latitude": ",".join(f"{lat:.2f}" for lat, _ in points),
+        "longitude": ",".join(f"{lon:.2f}" for _, lon in points),
         "hourly": "precipitation,wind_gusts_10m,visibility,temperature_2m",
         "past_days": 1, "forecast_days": 1, "timezone": "Asia/Kolkata",
-    }, "Open-Meteo")
+    }, "Open-Meteo", timeout=40)
     places = data if isinstance(data, list) else [data]
-    w = pd.DataFrame([_summarise_weather(p["hourly"], now) for p in places])
+    return [{**_summarise_weather(p["hourly"], now), "source": "Open-Meteo"} for p in places]
+
+
+def _met_norway(point):
+    """Backup source: forecast for the coming hours. It has no visibility or gust data."""
+    data = _get_json(BACKUP_WEATHER_URL, {"lat": f"{point[0]:.2f}", "lon": f"{point[1]:.2f}"},
+                     "MET Norway", headers={"User-Agent": USER_AGENT})
+    try:
+        now_block = data["properties"]["timeseries"][0]["data"]
+        wind = now_block["instant"]["details"]["wind_speed"] * 3.6  # m/s to km/h
+        temp = now_block["instant"]["details"]["air_temperature"]
+        rain = now_block["next_6_hours"]["details"]["precipitation_amount"]
+    except (KeyError, IndexError):
+        raise LiveDataError("MET Norway: unexpected response") from None
+    return {"precip_6h": rain, "precip_24h": rain * 4, "wind_6h": wind, "wind_24h": wind,
+            "vis_6h": NO_WEATHER["vis_6h"], "vis_24h": NO_WEATHER["vis_24h"], "temp_2m": temp,
+            "source": "MET Norway"}
+
+
+def fetch_weather(points, now):
+    """Weather for each (lat, lon). Returns (results, warnings); a result may be None."""
+    keys = [(round(lat, 2), round(lon, 2)) for lat, lon in points]
+    stamp = time.time()
+    missing = sorted({k for k in keys
+                      if k not in _weather_cache or stamp - _weather_cache[k][0] > WEATHER_TTL})
+    warnings = []
+    if missing:
+        try:
+            for key, result in zip(missing, _open_meteo(missing, now)):
+                _weather_cache[key] = (stamp, result)
+        except LiveDataError as e:
+            warnings.append(f"Main weather source unavailable ({e}). Using the backup.")
+            for key in missing:
+                try:
+                    _weather_cache[key] = (stamp, _met_norway(key))
+                except LiveDataError as backup_error:
+                    warnings.append(f"Backup weather also unavailable ({backup_error}).")
+                    break
+    fresh = {k: v for k, (t, v) in _weather_cache.items() if stamp - t <= WEATHER_TTL}
+    return [fresh.get(k) for k in keys], warnings
+
+
+def worst_weather(results):
+    """Worst conditions among the points of one road."""
+    found = [r for r in results if r]
+    if not found:
+        return {**NO_WEATHER, "weather_source": "unavailable"}
+    w = pd.DataFrame(found)
+    source = w.pop("source").iloc[0]
     worst = w.max()
     worst["vis_6h"] = min(w["vis_6h"].min(), 15.0)  # training range tops out at 15 km
     worst["vis_24h"] = min(w["vis_24h"].min(), 15.0)
     worst["temp_2m"] = w["temp_2m"].mean()
-    return worst.to_dict()
+    return {**worst.to_dict(), "weather_source": source}
 
 
 def road_names(instructions, total_m, count=3):
@@ -146,7 +201,7 @@ def build_live_shipments(baselines, api_key="", vehicle="14T_truck",
 
     now = now or datetime.now(IST)
     bmap = baselines.set_index("corridor")
-    rows, warnings = [], []
+    rows, warnings, plans = [], [], []
     for name, origin, dest, terrain, _ in CORRIDORS:
         options, source = [_straight_route(origin, dest)], "neutral (no key)"
         if api_key:
@@ -155,14 +210,18 @@ def build_live_shipments(baselines, api_key="", vehicle="14T_truck",
             except LiveDataError as e:
                 warnings.append(f"{name}: traffic set to neutral. {e}")
                 source = "neutral (error)"
+        plans.append((name, terrain, options, source))
+
+    # one weather lookup for every road: origin, middle and destination
+    points = [p for plan in plans for option in plan[2] for p in _sample(option["path"], 3)]
+    weather_points, weather_warnings = fetch_weather(points, now)
+    warnings += weather_warnings
+    found = iter(weather_points)
+    for name, terrain, options, source in plans:
         base = bmap.loc[name]
         first = options[0]
         for i, option in enumerate(options):
-            try:
-                weather = path_weather(_sample(option["path"], 5), now)
-            except LiveDataError as e:
-                warnings.append(f"{name} route {'ABC'[i]} skipped. {e}")
-                continue
+            weather = worst_weather([next(found) for _ in _sample(option["path"], 3)])
             # scale the corridor baseline so longer alternatives count as longer
             km_ratio = option["route_km"] / first["route_km"] if option["route_km"] else 1.0
             time_ratio = option["free_hr"] / first["free_hr"] if option["free_hr"] else 1.0

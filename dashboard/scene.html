@@ -164,7 +164,8 @@ function select(i, id) {
   document.getElementById('hud').innerHTML =
     '<div>'+R.name.replace('-',' → ')+' · Route '+R.id+(R.roads ? ' ('+R.roads+')' : '')+'</div><b class="big" style="color:'+color+'">'+Math.round(R.late*100)+'%</b> chance late<br>'+
     'Expected '+dur(R.expected)+' · promised '+dur(R.promised)+'<br>'+
-    '🌧 '+R.precip.toFixed(1)+' mm · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km · 🚦 '+traffic;
+    (R.weather === 'unavailable' ? 'Weather unavailable' :
+      '🌧 '+R.precip.toFixed(1)+' mm · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km')+' · 🚦 '+traffic;
 }
 DATA.routes.forEach((r,i) => { const b = document.createElement('button'); b.textContent = r.name.replace('-',' → ');
   b.onclick = () => select(i); document.getElementById('routes').appendChild(b); });

@@ -23,7 +23,7 @@ class Resp:
         return self.data
 
 
-def fake_get(url, params=None, timeout=None):
+def fake_get(url, params=None, timeout=None, headers=None):
     if "open-meteo" in url:
         times = pd.date_range("2026-12-24", periods=48, freq="h").strftime("%Y-%m-%dT%H:%M")
         place = {"hourly": {
@@ -49,6 +49,11 @@ def fake_get(url, params=None, timeout=None):
     return Resp({"routes": [route(0, 12500, "NH48"), route(1.2, 13500, "NH52")]})
 
 
+@pytest.fixture(autouse=True)
+def empty_weather_cache():
+    live._weather_cache.clear()
+
+
 def baselines():
     return pd.DataFrame([{"corridor": c[0], "distance_km": 500.0, "base_duration_hr": 10.0}
                          for c in CORRIDORS])
@@ -69,7 +74,7 @@ def test_live_rows(monkeypatch):
 
 
 def test_errors_do_not_leak_key(monkeypatch):
-    def boom(url, params=None, timeout=None):
+    def boom(url, params=None, timeout=None, headers=None):
         if "tomtom" in url:
             raise requests.ConnectionError(f"{url}?key=SECRET")
         return fake_get(url, params)
@@ -90,7 +95,7 @@ def test_promise_changes_risk_not_prediction():
 def test_temporary_error_is_retried(monkeypatch):
     calls = []
 
-    def flaky(url, params=None, timeout=None):
+    def flaky(url, params=None, timeout=None, headers=None):
         calls.append(url)
         return Resp({}, 503) if len(calls) == 1 else fake_get(url, params)
 
@@ -100,8 +105,29 @@ def test_temporary_error_is_retried(monkeypatch):
     assert not warnings and len(df) == len(CORRIDORS)
 
 
-def test_weather_failure_skips_corridor(monkeypatch):
+def test_rate_limit_uses_backup_weather(monkeypatch):
+    calls = []
+
+    def limited(url, params=None, timeout=None, headers=None):
+        calls.append(url)
+        if "open-meteo" in url:
+            return Resp({}, 429)
+        assert headers["User-Agent"]
+        return Resp({"properties": {"timeseries": [{"data": {
+            "instant": {"details": {"wind_speed": 5.0, "air_temperature": 20.0}},
+            "next_6_hours": {"details": {"precipitation_amount": 2.0}}}}]}})
+
+    monkeypatch.setattr(live.requests, "get", limited)
+    df, warnings = live.build_live_shipments(baselines(), now=NOW)
+    assert len(df) == len(CORRIDORS) and len(warnings) == 1
+    assert set(df["weather_source"]) == {"MET Norway"}
+    assert df["wind_6h"].iloc[0] == pytest.approx(18.0)
+    assert sum("open-meteo" in c for c in calls) == 1
+
+
+def test_no_weather_still_shows_routes(monkeypatch):
     monkeypatch.setattr(live.time, "sleep", lambda s: None)
     monkeypatch.setattr(live.requests, "get", lambda *a, **k: Resp({}, 500))
     df, warnings = live.build_live_shipments(baselines(), now=NOW)
-    assert df.empty and len(warnings) == len(CORRIDORS)
+    assert len(df) == len(CORRIDORS) and len(warnings) == 2
+    assert set(df["weather_source"]) == {"unavailable"}
