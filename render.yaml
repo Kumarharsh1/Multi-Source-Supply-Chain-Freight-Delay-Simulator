@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: freight-delay-simulator
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python scripts/build_data.py && python scripts/train_models.py
+    startCommand: streamlit run dashboard/app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: TOMTOM_API_KEY
+        sync: false

@@ -39,6 +39,11 @@ On Render, add it as an environment variable.
 Limitations: the delay models are trained on synthetic shipment history, loading and toll
 delays are user-set estimates, and only fixed-date national holidays apply in live mode.
 
+## Deploy on Render
+
+`render.yaml` is included. In Render choose **New > Blueprint**, pick this repository and
+enter your TomTom key when asked. Netlify cannot run this app: it needs a running Python server.
+
 ## Tests
 
 ```bash

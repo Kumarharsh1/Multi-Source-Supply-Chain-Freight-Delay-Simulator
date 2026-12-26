@@ -62,7 +62,28 @@ def test_errors_do_not_leak_key(monkeypatch):
     assert "SECRET" not in " ".join(warnings)
 
 
+def test_promise_changes_risk_not_prediction():
+    df = pd.DataFrame({"base_duration_hr": [10.0], "q50": [15.0], "q90": [18.0], "q99": [22.0]})
+    tight, loose = live.apply_promise(df, 1.2), live.apply_promise(df, 2.3)
+    assert tight["breach_prob"][0] > 0.9 and loose["breach_prob"][0] < 0.05
+    assert tight["q50"][0] == loose["q50"][0]
+
+
+def test_temporary_error_is_retried(monkeypatch):
+    calls = []
+
+    def flaky(url, params=None, timeout=None):
+        calls.append(url)
+        return Resp({}, 503) if len(calls) == 1 else fake_get(url, params)
+
+    monkeypatch.setattr(live.time, "sleep", lambda s: None)
+    monkeypatch.setattr(live.requests, "get", flaky)
+    df, warnings = live.build_live_shipments(baselines(), now=NOW)
+    assert not warnings and len(df) == len(CORRIDORS)
+
+
 def test_weather_failure_skips_corridor(monkeypatch):
+    monkeypatch.setattr(live.time, "sleep", lambda s: None)
     monkeypatch.setattr(live.requests, "get", lambda *a, **k: Resp({}, 500))
     df, warnings = live.build_live_shipments(baselines(), now=NOW)
     assert df.empty and len(warnings) == len(CORRIDORS)

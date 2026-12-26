@@ -1,5 +1,6 @@
 """Live signals: Open-Meteo weather (no key) and TomTom traffic (free API key)."""
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -20,13 +21,21 @@ class LiveDataError(RuntimeError):
 
 
 def _get_json(url, params, source):
-    try:
-        r = requests.get(url, params=params, timeout=20)
-    except requests.RequestException as e:
-        raise LiveDataError(f"{source}: {type(e).__name__}") from None
-    if r.status_code != 200:
-        raise LiveDataError(f"{source}: HTTP {r.status_code}")
-    return r.json()
+    error = ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(attempt)  # brief outages (e.g. HTTP 503) usually clear quickly
+        try:
+            r = requests.get(url, params=params, timeout=20)
+        except requests.RequestException as e:
+            error = type(e).__name__
+            continue
+        if r.status_code == 200:
+            return r.json()
+        error = f"HTTP {r.status_code}"
+        if r.status_code != 429 and r.status_code < 500:
+            break
+    raise LiveDataError(f"{source}: {error}")
 
 
 def _weather_at(lat, lon, now):
@@ -133,3 +142,18 @@ def build_live_shipments(baselines, api_key="", vehicle="14T_truck",
             "hub_cong_12h": traffic["hub_congestion"], "traffic_source": source,
         })
     return pd.DataFrame(rows), warnings
+
+
+def apply_promise(predicted, promise_factor):
+    """Judge predicted arrival times against the delivery time promised to the customer.
+
+    The model predicts with the SLA range it was trained on; the promise is applied
+    afterwards, so changing it does not change the predicted travel time.
+    """
+    from optimization.monte_carlo import sample_arrivals
+
+    out = predicted.copy()
+    out["sla_hours"] = out["base_duration_hr"] * promise_factor
+    samples = sample_arrivals(out["q50"].values, out["q90"].values, out["q99"].values)
+    out["breach_prob"] = (samples > out["sla_hours"].values[:, None]).mean(axis=1)
+    return out

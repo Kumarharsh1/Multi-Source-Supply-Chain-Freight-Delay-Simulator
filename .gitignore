@@ -3,7 +3,7 @@ __pycache__/
 data_store/
 artifacts/
 cache/
-.streamlit/
+.streamlit/secrets.toml
 .env
 *.parquet
 *.joblib
