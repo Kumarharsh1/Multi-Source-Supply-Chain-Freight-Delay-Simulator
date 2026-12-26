@@ -24,7 +24,8 @@ python scripts/train_models.py
 
 | Signal | Source | Key |
 |---|---|---|
-| Weather | Open-Meteo forecast API | none (free for non-commercial use) |
+| Weather (optional, preferred) | OpenWeather current weather | free key, `OPENWEATHER_API_KEY` |
+| Weather | Open-Meteo, then MET Norway as backup | none |
 | Traffic (truck routing) | TomTom Routing API | free, from https://developer.tomtom.com |
 
 Set the key as an environment variable, never in the code:

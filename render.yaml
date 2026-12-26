@@ -10,3 +10,5 @@ services:
         value: 3.12.8
       - key: TOMTOM_API_KEY
         sync: false
+      - key: OPENWEATHER_API_KEY
+        sync: false

@@ -131,3 +131,17 @@ def test_no_weather_still_shows_routes(monkeypatch):
     df, warnings = live.build_live_shipments(baselines(), now=NOW)
     assert len(df) == len(CORRIDORS) and len(warnings) == 2
     assert set(df["weather_source"]) == {"unavailable"}
+
+
+def test_openweather_used_when_key_given(monkeypatch):
+    def fake(url, params=None, timeout=None, headers=None):
+        assert "openweathermap" in url
+        return Resp({"wind": {"speed": 5.0, "gust": 10.0}, "visibility": 3000,
+                     "main": {"temp": 18.0}, "rain": {"1h": 2.0}})
+
+    monkeypatch.setattr(live.requests, "get", fake)
+    df, warnings = live.build_live_shipments(baselines(), now=NOW, weather_key="w")
+    assert not warnings and set(df["weather_source"]) == {"OpenWeather"}
+    row = df.iloc[0]
+    assert row["rain_now"] == 2.0 and row["vis_6h"] == 3.0
+    assert row["wind_6h"] == pytest.approx(36.0)

@@ -148,14 +148,14 @@ function select(i, id) {
     b.textContent = 'Route '+o.id+(o.roads ? ' · '+o.roads : '')+(o.km ? ' · '+Math.round(o.km)+' km' : '')+
       (o.drive ? ' · '+dur(o.drive)+' drive' : '')+(o.id === corridor.best && corridor.options.length > 1 ? ' ★ fastest' : '');
     b.classList.toggle('on', o === R); b.onclick = () => select(i, o.id); list.appendChild(b); });
-  const wet = R.precip > 0.2, vis = num(R.visibility, 15);
+  const wet = R.precip >= 0.1, vis = num(R.visibility, 15);
   const sky = night ? 0x0b1a33 : wet ? 0x8b9bb0 : vis < 4 ? 0xbfc6cf : 0x8ecdf5;
   scene.background = new THREE.Color(sky);
   scene.fog = new THREE.Fog(sky, 15 + vis*2, 60 + vis*14);       // low visibility = thick fog
   hemi.intensity = night ? .45 : .85; sun.intensity = night ? .2 : wet ? .45 : .85;
   headlight.intensity = night || vis < 4 ? 1.6 : 0;
   ground.material.color.set(R.name.startsWith('Ranchi') ? 0x5d8a3c : 0x6a9c4a);
-  rain.forEach((p,k) => p.visible = wet && k < 150 + R.precip*90);
+  rain.forEach((p,k) => p.visible = wet && k < 250 + R.precip*400);
   gusts.forEach((p,k) => p.visible = k < R.wind*2);
   const busy = Math.round(3 + num(R.congestion, .5)*11);
   cars.forEach((c,k) => c.visible = k < busy);
@@ -165,7 +165,7 @@ function select(i, id) {
     '<div>'+R.name.replace('-',' → ')+' · Route '+R.id+(R.roads ? ' ('+R.roads+')' : '')+'</div><b class="big" style="color:'+color+'">'+Math.round(R.late*100)+'%</b> chance late<br>'+
     'Expected '+dur(R.expected)+' · promised '+dur(R.promised)+'<br>'+
     (R.weather === 'unavailable' ? 'Weather unavailable' :
-      '🌧 '+R.precip.toFixed(1)+' mm · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km')+' · 🚦 '+traffic;
+      '🌧 '+R.precip.toFixed(1)+' mm/h · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km')+' · 🚦 '+traffic;
 }
 DATA.routes.forEach((r,i) => { const b = document.createElement('button'); b.textContent = r.name.replace('-',' → ');
   b.onclick = () => select(i); document.getElementById('routes').appendChild(b); });

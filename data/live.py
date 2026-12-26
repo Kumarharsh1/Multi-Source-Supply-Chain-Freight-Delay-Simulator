@@ -1,4 +1,4 @@
-"""Live signals: Open-Meteo weather (no key) and TomTom traffic (free API key)."""
+"""Live signals: weather (OpenWeather, Open-Meteo or MET Norway) and TomTom traffic."""
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -12,9 +12,10 @@ WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 BACKUP_WEATHER_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 # MET Norway requires callers to identify themselves
 USER_AGENT = "freight-delay-simulator github.com/Kumarharsh1/Multi-Source-Supply-Chain-Freight-Delay-Simulator"
+OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
 WEATHER_TTL = 3600  # weather is reused for an hour to stay within free limits
 NO_WEATHER = {"precip_6h": 0.0, "precip_24h": 0.0, "wind_6h": 15.0, "wind_24h": 18.0,
-              "vis_6h": 8.0, "vis_24h": 8.0, "temp_2m": 25.0}
+              "vis_6h": 8.0, "vis_24h": 8.0, "temp_2m": 25.0, "rain_now": 0.0}
 _weather_cache = {}
 TOMTOM_URL = "https://api.tomtom.com/routing/1/calculateRoute/{}:{}/json"
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -58,6 +59,7 @@ def _summarise_weather(hourly, now):
         "vis_6h": last6["visibility"].min() / 1000.0,
         "vis_24h": past["visibility"].min() / 1000.0,
         "temp_2m": past["temperature_2m"].iloc[-1] if len(past) else None,
+        "rain_now": past["precipitation"].iloc[-1] if len(past) else None,
     }
     if any(pd.isna(v) for v in out.values()):
         raise LiveDataError("Open-Meteo: incomplete weather data")
@@ -85,20 +87,48 @@ def _met_norway(point):
         wind = now_block["instant"]["details"]["wind_speed"] * 3.6  # m/s to km/h
         temp = now_block["instant"]["details"]["air_temperature"]
         rain = now_block["next_6_hours"]["details"]["precipitation_amount"]
+        rain_now = now_block.get("next_1_hours", {}).get("details", {}).get("precipitation_amount", rain / 6)
     except (KeyError, IndexError):
         raise LiveDataError("MET Norway: unexpected response") from None
     return {"precip_6h": rain, "precip_24h": rain * 4, "wind_6h": wind, "wind_24h": wind,
             "vis_6h": NO_WEATHER["vis_6h"], "vis_24h": NO_WEATHER["vis_24h"], "temp_2m": temp,
-            "source": "MET Norway"}
+            "rain_now": rain_now, "source": "MET Norway"}
 
 
-def fetch_weather(points, now):
+def _openweather(point, api_key):
+    """Current conditions. Gusts and rain are only reported when present."""
+    data = _get_json(OPENWEATHER_URL, {
+        "lat": f"{point[0]:.2f}", "lon": f"{point[1]:.2f}", "appid": api_key, "units": "metric",
+    }, "OpenWeather")
+    try:
+        wind = data["wind"].get("gust", data["wind"]["speed"]) * 3.6  # m/s to km/h
+        visibility = data.get("visibility", 10000) / 1000.0
+        temp = data["main"]["temp"]
+    except (KeyError, TypeError):
+        raise LiveDataError("OpenWeather: unexpected response") from None
+    rain = data.get("rain", {}).get("1h", 0.0)
+    # the model expects 6 and 24 hour totals; these are estimates from the current rate
+    return {"precip_6h": rain * 6, "precip_24h": rain * 24, "wind_6h": wind, "wind_24h": wind,
+            "vis_6h": visibility, "vis_24h": visibility, "temp_2m": temp,
+            "rain_now": rain, "source": "OpenWeather"}
+
+
+def fetch_weather(points, now, api_key=""):
     """Weather for each (lat, lon). Returns (results, warnings); a result may be None."""
     keys = [(round(lat, 2), round(lon, 2)) for lat, lon in points]
     stamp = time.time()
     missing = sorted({k for k in keys
                       if k not in _weather_cache or stamp - _weather_cache[k][0] > WEATHER_TTL})
     warnings = []
+    if missing and api_key:
+        try:
+            for key in missing:
+                _weather_cache[key] = (stamp, _openweather(key, api_key))
+            missing = []
+        except LiveDataError as e:
+            warnings.append(f"OpenWeather unavailable ({e}). Using another source.")
+            missing = [k for k in missing
+                       if k not in _weather_cache or stamp - _weather_cache[k][0] > WEATHER_TTL]
     if missing:
         try:
             for key, result in zip(missing, _open_meteo(missing, now)):
@@ -189,13 +219,13 @@ def _sample(path, n):
     return [path[round(i * (len(path) - 1) / (n - 1))] for i in range(n)]
 
 
-def get_api_key():
-    return os.environ.get("TOMTOM_API_KEY", "").strip()
+def get_api_key(name="TOMTOM_API_KEY"):
+    return os.environ.get(name, "").strip()
 
 
 def build_live_shipments(baselines, api_key="", vehicle="14T_truck",
                          loading_queue_hr=0.8, toll_delay_hr=0.25,
-                         sla_buffer=1.18, now=None):
+                         sla_buffer=1.18, now=None, weather_key=""):
     """One row per route option of each corridor, dispatched now. Returns (df, warnings)."""
     from data.generate_trips import VEHICLE_SPEED_FACTOR, _monsoon_multiplier
 
@@ -214,7 +244,7 @@ def build_live_shipments(baselines, api_key="", vehicle="14T_truck",
 
     # one weather lookup for every road: origin, middle and destination
     points = [p for plan in plans for option in plan[2] for p in _sample(option["path"], 3)]
-    weather_points, weather_warnings = fetch_weather(points, now)
+    weather_points, weather_warnings = fetch_weather(points, now, weather_key)
     warnings += weather_warnings
     found = iter(weather_points)
     for name, terrain, options, source in plans:

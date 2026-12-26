@@ -56,7 +56,7 @@ def route_card(r, options):
     level, color = risk_level(r.breach_prob)
     traffic = "traffic not available" if pd.isna(r.traffic_delay_hr) else f"traffic +{hours(r.traffic_delay_hr)}"
     weather = ("weather unavailable" if r.weather_source == "unavailable" else
-               f"🌧 {r.precip_6h:.1f} mm · 💨 {r.wind_6h:.0f} km/h · 👁 {r.vis_6h:.1f} km")
+               f"🌧 {r.rain_now:.1f} mm/h · 💨 {r.wind_6h:.0f} km/h · 👁 {r.vis_6h:.1f} km")
     via = f"Fastest now: Route {r.route}" + (f" via {r.roads}" if r.roads else "")
     drive = "" if pd.isna(r.live_travel_hr) else f" · {r.route_km:,.0f} km · {hours(r.live_travel_hr)} drive"
     return f"""<div class="card" style="--c:{color}">
@@ -74,7 +74,7 @@ def option_table(rows):
         "Distance (km)": None if pd.isna(r.route_km) else round(r.route_km),
         "Drive now": "not available" if pd.isna(r.live_travel_hr) else hours(r.live_travel_hr),
         "Traffic delay": "not available" if pd.isna(r.traffic_delay_hr) else hours(r.traffic_delay_hr),
-        "Rain (mm)": round(r.precip_6h, 1), "Wind (km/h)": round(r.wind_6h),
+        "Rain now (mm/h)": round(r.rain_now, 1), "Wind (km/h)": round(r.wind_6h),
         "Visibility (km)": round(r.vis_6h, 1), "Chance late": f"{r.breach_prob:.0%}", "Weather from": r.weather_source,
     } for r in rows.sort_values("route").itertuples()])
 
@@ -111,19 +111,19 @@ def ensure_built():
             from scripts.train_models import main as fit
             fit()
 
-def tomtom_key():
-    key = get_api_key()
+def api_key(name):
+    key = get_api_key(name)
     if key:
         return key
     try:
-        return st.secrets.get("TOMTOM_API_KEY", "")
+        return st.secrets.get(name, "")
     except Exception:  # no secrets file
         return ""
 
 @st.cache_data(ttl=900, show_spinner="Fetching live signals...")
-def load_live(_key, has_key, vehicle, queue, toll):
+def load_live(_key, has_key, _weather_key, has_weather_key, vehicle, queue, toll):
     base = build_corridor_baselines()
-    return build_live_shipments(base, _key, vehicle, queue, toll)
+    return build_live_shipments(base, _key, vehicle, queue, toll, weather_key=_weather_key)
 
 def live_view():
     st.sidebar.header("Your shipment")
@@ -135,10 +135,11 @@ def live_view():
     toll = st.sidebar.slider("Waiting time at tolls (hours)", 0.0, 3.0, 0.25, 0.05)
     if st.sidebar.button("🔄 Refresh live data", width="stretch"):
         load_live.clear()
-    key = tomtom_key()
+    key = api_key("TOMTOM_API_KEY")
     if not key:
         st.info("TOMTOM_API_KEY is not set: weather is live, traffic is held neutral.")
-    live, warnings = load_live(key, bool(key), vehicle, queue, toll)
+    weather_key = api_key("OPENWEATHER_API_KEY")
+    live, warnings = load_live(key, bool(key), weather_key, bool(weather_key), vehicle, queue, toll)
     for w in warnings:
         if w.startswith("Main weather source unavailable"):
             print(w)  # the backup covers this, so it goes to the server log only
@@ -151,6 +152,8 @@ def live_view():
     sources = set(out["weather_source"])
     if "MET Norway" in sources:
         st.caption("Weather: MET Norway (CC BY 4.0), forecast for the next 6 hours. Visibility is an assumed value.")
+    if "OpenWeather" in sources:
+        st.caption("Weather: current conditions from OpenWeather.")
     if "unavailable" in sources:
         st.warning("Weather could not be loaded for some roads. Typical values are used there.")
     best = best_routes(out).sort_values("breach_prob", ascending=False)
@@ -175,14 +178,14 @@ def live_view():
     with map_tab:
         route_map(out)
     with table:
-        st.dataframe(out[["corridor","route","roads","route_km","live_travel_hr","precip_6h","wind_6h","vis_6h","traffic_delay_hr","traffic_source","weather_source",
+        st.dataframe(out[["corridor","route","roads","route_km","live_travel_hr","precip_6h","wind_6h","vis_6h","traffic_delay_hr","traffic_source","weather_source","rain_now",
                           "sla_hours","q50","q90","breach_prob","recommended_policy","expected_cost"]],
                      hide_index=True)
     with about:
         st.markdown("""
 **Who it is for:** a dispatch planner deciding how to send goods today.
 
-1. Reads **live weather** (Open-Meteo, with MET Norway as backup) and **live truck traffic** (TomTom) for each route.
+1. Reads **live weather** (OpenWeather or Open-Meteo, with MET Norway as backup) and **live truck traffic** (TomTom) for each route.
 2. A machine-learning model estimates the **travel time**.
 3. It compares that with the **time promised** to the customer.
 4. It suggests the **cheapest sensible action**, counting late penalties.
