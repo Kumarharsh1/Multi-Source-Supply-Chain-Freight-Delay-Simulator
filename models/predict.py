@@ -1,7 +1,7 @@
 """Inference helpers."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import numpy as np, pandas as pd, joblib
+import numpy as np, joblib
 from config import ARTIFACTS_DIR
 
 def load_models():

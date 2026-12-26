@@ -1,11 +1,10 @@
 """Train probabilistic delay models: classifier (SLA breach) + quantile regressors."""
-import sys, os, json
+import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
-import pandas as pd
 import joblib
 import lightgbm as lgb
-from sklearn.metrics import roc_auc_score, mean_absolute_error
+from sklearn.metrics import roc_auc_score
 from config import DATA_DIR, ARTIFACTS_DIR, RANDOM_SEED
 
 FEATURES = [

@@ -1,6 +1,8 @@
 """Open-Meteo weather ingestion along route midpoints (historical + forecast)."""
 import time
-import numpy as np
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pandas as pd
 import requests
 from config import COORDS, CACHE_DIR
@@ -64,18 +66,6 @@ def fetch_weather_for_corridor(origin, dest, start_date, end_date):
     except Exception as e:
         print("weather fetch failed:", e)
         return None
-
-
-def build_weather_features(df):
-    """Attach rolling 6h/24h weather windows at dispatch time per shipment (point-in-time)."""
-    # We'll generate synthetic weather if API unavailable; here we enrich using corridor midpoint fetch.
-    # For robustness, fall back to existing synthetic columns if fetch fails.
-    out = df.copy()
-    # ensure columns exist
-    for c in ["precip_6h","wind_6h","vis_6h","precip_24h","wind_24h","vis_24h","temp_2m"]:
-        if c not in out.columns:
-            out[c] = np.nan
-    return out
 
 
 if __name__ == "__main__":

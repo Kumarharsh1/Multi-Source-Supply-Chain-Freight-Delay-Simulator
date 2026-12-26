@@ -1,9 +1,9 @@
 """Monte Carlo dispatch optimization: sample delays, score policies."""
 import numpy as np
-import pandas as pd
 from config import (SLA_PENALTY_PER_HOUR, FUEL_COST_PER_KM, REROUTE_SURCHARGE,
                     EXPEDITE_FACTOR, SPLIT_INVENTORY_COST, RISK_TOLERANCE, N_MONTE_CARLO)
 
+EXPEDITE_TIME_FACTOR = 0.82
 POLICIES = ["standard", "expedite", "split_inventory"]
 
 
@@ -27,7 +27,6 @@ def sample_arrivals(q50, q90, q99, n=N_MONTE_CARLO, rng=None):
 
 def cost_policy(df, samples, policy, sla_penalty, fuel_cost_km, reroute, expedite, split_cost):
     """Compute expected total cost per shipment for a given policy."""
-    n = len(df)
     sla = df["sla_hours"].values
     dist = df["distance_km"].values
     base_fuel = dist * fuel_cost_km
@@ -37,8 +36,8 @@ def cost_policy(df, samples, policy, sla_penalty, fuel_cost_km, reroute, expedit
     if policy == "standard":
         total = base_fuel[:,None] + penalty
     elif policy == "expedite":
-        # faster: reduce arrival by 20%, cost multiplier
-        adj = samples * 0.82
+        # faster: reduce arrival by 18%, cost multiplier
+        adj = samples * EXPEDITE_TIME_FACTOR
         breach = np.clip(adj - sla[:,None], 0, None)
         pen = breach * sla_penalty
         total = base_fuel[:,None]*expedite + reroute*base_fuel[:,None] + pen
@@ -78,6 +77,7 @@ def optimize(df, sla_penalty=SLA_PENALTY_PER_HOUR, fuel_cost_km=FUEL_COST_PER_KM
     df["recommended_policy"] = chosen
     df["expected_cost"] = [costs[p][i] for i,p in enumerate(chosen)]
     df["ontime_std"] = ontime_std
+    df["ontime_exp"] = (samples * EXPEDITE_TIME_FACTOR <= df["sla_hours"].values[:,None]).mean(axis=1)
     return df
 
 
@@ -89,10 +89,9 @@ def backtest(df):
     base_cost_exp = df["cost_expedite"].sum()
     sim_cost = df["expected_cost"].sum()
     ontime_rate_std = (df["ontime_std"]).mean()
-    # approx ontime for expedite
-    ontime_exp = 0.92
-    ontime_sim = np.where(df["recommended_policy"]=="standard", df["ontime_std"],
-                          np.where(df["recommended_policy"]=="expedite", 0.92, 0.85)).mean()
+    ontime_exp = df["ontime_exp"].mean()
+    # split_inventory does not speed up the truck, so its arrival odds match standard
+    ontime_sim = np.where(df["recommended_policy"]=="expedite", df["ontime_exp"], df["ontime_std"]).mean()
     return {
         "cost_always_cheapest": float(base_cost_std),
         "cost_always_fastest": float(base_cost_exp),

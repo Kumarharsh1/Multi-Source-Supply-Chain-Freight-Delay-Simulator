@@ -1,9 +1,12 @@
 """Synthetic shipment log generation over a 2-year window."""
-import random, json
+import random
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 import pandas as pd
-from datetime import datetime, timedelta
-from config import CORRIDORS, COORDS, RANDOM_SEED, DATA_DIR
+from datetime import timedelta
+from config import CORRIDORS, RANDOM_SEED, DATA_DIR
 
 rng = np.random.default_rng(RANDOM_SEED)
 random.seed(RANDOM_SEED)

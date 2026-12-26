@@ -4,13 +4,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import pandas as pd
 import streamlit as st
-import joblib
 from config import DATA_DIR, ARTIFACTS_DIR
 from models.predict import predict
 from data.live import build_live_shipments, get_api_key
 from data.corridors import build_corridor_baselines
 from data.generate_trips import VEHICLE_SPEED_FACTOR
-from optimization.monte_carlo import optimize, backtest, N_MONTE_CARLO
+from optimization.monte_carlo import optimize, backtest
 
 st.set_page_config(page_title="Freight Delay Simulator", layout="wide")
 st.title("Multi-Source Supply Chain & Freight Delay Simulator")

@@ -1,10 +1,11 @@
 """Corridor synthesis: OSRM baseline distance/duration + synthetic legs."""
-import json, time, random
-import numpy as np
+import json, time
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pandas as pd
 import requests
-from pathlib import Path
-from config import COORDS, CORRIDORS, HUBS, RANDOM_SEED, CACHE_DIR
+from config import COORDS, CORRIDORS, CACHE_DIR
 
 OSRM_BASE = "https://router.project-osrm.org"
 CACHE_FILE = CACHE_DIR / "osrm_cache.json"
@@ -49,7 +50,7 @@ def osrm_route(lat1, lon1, lat2, lon2):
         c = 2*math.atan2(math.sqrt(a), math.sqrt(1-a))
         dist_km = R*c*1.35
         dur_hr = dist_km / 45.0
-        res = (dist_km, dur_hr, [])
+        return (dist_km, dur_hr, [])
     cache[key] = res
     _save_cache(cache)
     time.sleep(0.3)
@@ -70,7 +71,6 @@ def build_corridor_baselines():
             "waypoints": coords,
         })
     df = pd.DataFrame(rows)
-    df.to_csv(DATA_DIR if False else None, index=False) if False else None
     return df
 
 
