@@ -1,0 +1,22 @@
+"""Animated 3D road scene (Three.js) driven by the live data of each route."""
+import json
+from pathlib import Path
+
+import pandas as pd
+
+TEMPLATE = Path(__file__).with_name("scene.html")
+
+
+def _num(value):
+    return None if pd.isna(value) else round(float(value), 3)
+
+
+def scene_html(out):
+    routes = [{
+        "name": r.corridor, "late": _num(r.breach_prob), "expected": _num(r.q50),
+        "promised": _num(r.sla_hours), "precip": _num(r.precip_6h), "wind": _num(r.wind_6h),
+        "visibility": _num(r.vis_6h), "delay": _num(r.traffic_delay_hr),
+        "congestion": _num(r.hub_congestion),
+    } for r in out.itertuples()]
+    data = {"hour": int(out["dispatch_time"].iloc[0].hour), "routes": routes}
+    return TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", json.dumps(data))

@@ -9,6 +9,7 @@ from models.predict import predict
 from data.live import apply_promise, build_live_shipments, get_api_key
 from config import COORDS
 import pydeck as pdk
+from dashboard.scene import scene_html
 from data.corridors import build_corridor_baselines
 from data.generate_trips import VEHICLE_SPEED_FACTOR
 from optimization.monte_carlo import optimize, backtest
@@ -134,7 +135,11 @@ def live_view():
     c.metric("Riskiest route", worst["corridor"].replace("-", " → "))
     st.caption(f"Updated {out['dispatch_time'].iloc[0]:%d %b %Y, %H:%M} IST")
 
-    cards, map_tab, table, about = st.tabs(["Routes", "Map", "All numbers", "What is this?"])
+    road, cards, map_tab, table, about = st.tabs(["🎬 Live road", "Routes", "Map", "All numbers", "What is this?"])
+    with road:
+        st.iframe(scene_html(out), height=620)
+        st.caption("Rain, wind, fog and traffic follow the live data. The truck's movement is an "
+                   "illustration, not GPS tracking.")
     with cards:
         columns = st.columns(2)
         for i, r in enumerate(out.itertuples()):

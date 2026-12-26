@@ -1,0 +1,181 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;background:#0f2a4a}
+#wrap{position:relative;height:100vh;border-radius:16px;overflow:hidden}
+canvas{display:block}
+.panel{position:absolute;background:rgba(10,20,35,.72);color:#fff;border-radius:12px;padding:10px 14px}
+#routes{top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px}
+button{border:0;border-radius:18px;padding:6px 12px;cursor:pointer;background:#fff;color:#14233a;font-size:12px;font-weight:600}
+button.on{background:#ffb703}
+#hud{left:10px;bottom:44px;min-width:230px;font-size:13px;line-height:1.6}
+#hud b.big{font-size:28px}
+#cams{right:10px;bottom:44px;display:flex;gap:6px}
+#trip{position:absolute;left:14px;right:14px;bottom:14px;height:8px;background:rgba(255,255,255,.35);border-radius:4px}
+#dot{position:absolute;top:-13px;font-size:20px;transform:translateX(-50%) scaleX(-1)}
+#err{color:#fff;padding:30px}
+</style></head><body>
+<div id="wrap">
+  <div id="routes" class="panel"></div>
+  <div id="hud" class="panel"></div>
+  <div id="cams" class="panel"><button data-c="side" class="on">Side</button><button data-c="chase">Driver</button><button data-c="drone">Drone</button></div>
+  <div id="trip"><span id="dot">🚚</span></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const DATA = __DATA__;
+const wrap = document.getElementById('wrap');
+if (!window.THREE) { wrap.innerHTML = '<div id="err">The 3D library could not load. Check your internet connection and refresh.</div>'; throw new Error('three'); }
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+wrap.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 2, 0.1, 600);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x556644, .85); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, .8); sun.position.set(20, 40, 25); sun.castShadow = true;
+Object.assign(sun.shadow.camera, {left:-30, right:30, top:30, bottom:-30}); scene.add(sun);
+
+const mat = c => new THREE.MeshLambertMaterial({color:c});
+function mesh(geo, color, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(geo, mat(color)); m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
+}
+const box = (w,h,d,c,x,y,z,p) => mesh(new THREE.BoxGeometry(w,h,d), c, x, y, z, p);
+
+// ground and road
+const ground = box(500,1,300, 0x6a9c4a, 0,-.6,0);
+box(500,.1,14, 0x33363d, 0,0,0);
+box(500,.02,.18, 0xffffff, 0,.07,6.4); box(500,.02,.18, 0xffffff, 0,.07,-6.4);
+box(500,.02,.2, 0xf4b400, 0,.07,0);
+const moving = [];  // things that scroll past to give the sense of driving
+function scroll(obj, speedFactor, span) { moving.push({obj, speedFactor, span}); return obj; }
+for (let x=-100; x<100; x+=6) for (const z of [-3.3, 3.3]) scroll(box(2.6,.02,.16, 0xffffff, x,.07,z), 1, 200);
+
+// vehicles
+const wheels = [];
+function wheel(parent, x, z, r=.75) {
+  const g = new THREE.Group(); g.position.set(x, r, z); parent.add(g);
+  const tyre = mesh(new THREE.CylinderGeometry(r,r,.55,24), 0x16181c, 0,0,0, g); tyre.rotation.x = Math.PI/2;
+  box(r*1.1, .14, .6, 0xc9ced6, 0,0,0, g); box(.14, r*1.1, .6, 0xc9ced6, 0,0,0, g);
+  wheels.push(g);
+}
+function makeTruck(cabColor, cargoColor) {
+  const t = new THREE.Group();
+  box(11,.35,2.2, 0x22252b, 0,1.15,0, t);                       // chassis
+  box(7.6,3.1,2.7, cargoColor, -1.6,2.9,0, t);                  // cargo
+  for (let x=-4.8; x<=1.6; x+=.8) box(.08,2.9,2.76, 0xd5dbe3, x,2.9,0, t);
+  box(2.6,2.6,2.6, cabColor, 4.1,2.6,0, t);                     // cab
+  box(.1,1.05,2.2, 0x9fd3ff, 5.43,3.2,0, t);                    // windscreen
+  box(1.1,.95,2.66, 0x9fd3ff, 4.5,3.2,0, t);                    // side windows
+  box(.35,.5,2.7, 0xbfc5ce, 5.45,1.45,0, t);                    // bumper
+  for (const z of [-.95,.95]) { box(.1,.25,.4, 0xfff3b0, 5.65,1.6,z, t); box(.1,.3,.35, 0xe63946, -5.55,1.45,z, t); }
+  for (const x of [4.2, -2.4, -4.3]) for (const z of [-1.35,1.35]) wheel(t, x, z);
+  scene.add(t); return t;
+}
+const truck = makeTruck(0xe63946, 0xf1f3f6); truck.position.set(0,0,3.3);
+const headlight = new THREE.PointLight(0xfff2c0, 0, 30); headlight.position.set(8,2,0); truck.add(headlight);
+const exhaust = [];
+for (let i=0;i<14;i++) { const p = mesh(new THREE.SphereGeometry(.22,8,8), 0x999999, 0,0,0);
+  p.material.transparent = true; p.castShadow = false; p.userData.a = i/14; exhaust.push(p); }
+
+const cars = [];
+const colors = [0x219ebc,0xffb703,0x8338ec,0x2a9d8f,0xfb8500,0xffffff];
+for (let i=0;i<14;i++) {
+  const c = new THREE.Group();
+  box(3,.8,1.7, colors[i%6], 0,.85,0, c); box(1.6,.7,1.6, 0x9fd3ff, -.2,1.55,0, c);
+  for (const x of [-1,1]) for (const z of [-.8,.8]) wheel(c, x, z, .42);
+  c.position.set(-60 + i*9, 0, -3.3); scene.add(c); cars.push(c);
+}
+
+// roadside: trees that bend in the wind, poles, hills
+const trees = [];
+for (let i=0;i<60;i++) {
+  const g = new THREE.Group(), back = i%2 ? -1 : 1;
+  const far = back < 0 ? 10 + Math.random()*22 : 11 + Math.random()*4;
+  g.position.set(-100 + Math.random()*200, 0, back*far); scene.add(g);
+  mesh(new THREE.CylinderGeometry(.22,.3,1.8,8), 0x7a5230, 0,.9,0, g);
+  const s = back > 0 ? .28 : 1;
+  mesh(new THREE.ConeGeometry(1.3*s,3*s,9), 0x2d6a3e, 0,1.6+1.5*s,0, g);
+  trees.push(g); scroll(g, 1, 200);
+}
+for (let x=-100;x<100;x+=25) { const p = new THREE.Group(); p.position.set(x,0,-8); scene.add(p);
+  box(.2,6,.2, 0x8a8f98, 0,3,0, p); box(1.6,.15,.15, 0x8a8f98, 0,5.8,0, p); scroll(p, 1, 200); }
+const hills = [];
+for (let i=0;i<14;i++) { const h = mesh(new THREE.ConeGeometry(14+Math.random()*12, 10+Math.random()*14, 5), 0x4e7a55,
+  -200+i*30, 3, -70-Math.random()*30); h.castShadow = false; hills.push(h); scroll(h, .12, 420); }
+
+// rain, wind streaks, clouds
+function particles(n, w, h, color) {
+  const geo = new THREE.BoxGeometry(w,h,.03), m = new THREE.MeshBasicMaterial({color, transparent:true, opacity:.6});
+  return Array.from({length:n}, () => { const p = new THREE.Mesh(geo, m);
+    p.position.set(-45+Math.random()*90, .5+Math.random()*22, -18+Math.random()*36); scene.add(p); return p; });
+}
+const rain = particles(900, .04, .7, 0x9ec9ff);
+const gusts = particles(120, 2.6, .045, 0xffffff);
+const clouds = [];
+for (let i=0;i<10;i++) { const c = new THREE.Group(); c.position.set(-90+i*20, 20+Math.random()*7, -30-Math.random()*20);
+  for (let k=0;k<4;k++) { const b = mesh(new THREE.SphereGeometry(2+Math.random()*1.6,10,10), 0xffffff, k*2.6, Math.random(), 0, c); b.castShadow=false; }
+  scene.add(c); clouds.push(c); }
+
+// route selection
+let R, camMode = 'side';
+const night = DATA.hour >= 18 || DATA.hour < 6;
+const num = (v, d=0) => v === null || v === undefined ? d : v;
+const dur = h => { const m = Math.round(h*60); return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'; };
+function select(i) {
+  R = DATA.routes[i];
+  document.querySelectorAll('#routes button').forEach((b,k) => b.classList.toggle('on', k===i));
+  const wet = R.precip > 0.2, vis = num(R.visibility, 15);
+  const sky = night ? 0x0b1a33 : wet ? 0x8b9bb0 : vis < 4 ? 0xbfc6cf : 0x8ecdf5;
+  scene.background = new THREE.Color(sky);
+  scene.fog = new THREE.Fog(sky, 15 + vis*2, 60 + vis*14);       // low visibility = thick fog
+  hemi.intensity = night ? .45 : .85; sun.intensity = night ? .2 : wet ? .45 : .85;
+  headlight.intensity = night || vis < 4 ? 1.6 : 0;
+  ground.material.color.set(R.name.startsWith('Ranchi') ? 0x5d8a3c : 0x6a9c4a);
+  rain.forEach((p,k) => p.visible = wet && k < 150 + R.precip*90);
+  gusts.forEach((p,k) => p.visible = k < R.wind*2);
+  const busy = Math.round(3 + num(R.congestion, .5)*11);
+  cars.forEach((c,k) => c.visible = k < busy);
+  const traffic = R.delay === null ? 'not available' : '+' + dur(R.delay);
+  const color = R.late < .35 ? '#4ade80' : R.late < .65 ? '#fbbf24' : '#f87171';
+  document.getElementById('hud').innerHTML =
+    '<div>'+R.name.replace('-',' → ')+'</div><b class="big" style="color:'+color+'">'+Math.round(R.late*100)+'%</b> chance late<br>'+
+    'Expected '+dur(R.expected)+' · promised '+dur(R.promised)+'<br>'+
+    '🌧 '+R.precip.toFixed(1)+' mm · 💨 '+Math.round(R.wind)+' km/h<br>👁 '+vis.toFixed(1)+' km · 🚦 '+traffic;
+}
+DATA.routes.forEach((r,i) => { const b = document.createElement('button'); b.textContent = r.name.replace('-',' → ');
+  b.onclick = () => select(i); document.getElementById('routes').appendChild(b); });
+document.querySelectorAll('#cams button').forEach(b => b.onclick = () => {
+  camMode = b.dataset.c; document.querySelectorAll('#cams button').forEach(x => x.classList.toggle('on', x===b)); });
+const views = { side:[[6,7,27],[0,2.5,0]], chase:[[-19,8,4.5],[8,2,2]], drone:[[-4,34,24],[2,0,0]] };
+const look = new THREE.Vector3(0,2.5,0); camera.position.set(...views.side[0]);
+
+function resize() { const w = wrap.clientWidth, h = wrap.clientHeight; if (!w || !h) return;
+  renderer.setSize(w,h); camera.aspect = w/h; camera.fov = w < 700 ? 62 : 45; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(wrap); resize(); select(0);
+
+const clock = new THREE.Clock(); let t = 0, trip = 0;
+function frame() {
+  const dt = Math.min(clock.getDelta(), .05); t += dt;
+  const speed = 20 * (1 - .65*num(R.congestion, .5));            // heavier traffic = slower truck
+  const wind = R.wind / 10;
+  moving.forEach(m => { m.obj.position.x -= speed*m.speedFactor*dt; if (m.obj.position.x < -m.span/2) m.obj.position.x += m.span; });
+  wheels.forEach(w => w.rotation.z -= speed*dt*1.3);
+  truck.position.y = Math.sin(t*13)*.025;
+  exhaust.forEach(p => { p.userData.a = (p.userData.a + dt*.9) % 1; const a = p.userData.a;
+    p.position.set(truck.position.x + 2.6 - a*(6+speed*.3), 4.4 + a*2, 2 + Math.sin(a*9)*.2);
+    p.scale.setScalar(.5 + a*2.5); p.material.opacity = .5*(1-a); });
+  cars.forEach((c,k) => { c.position.x -= (speed*.6 + 3)*dt; if (c.position.x < -63) c.position.x += 126; });
+  trees.forEach((g,k) => g.rotation.z = -wind*.035 - Math.sin(t*(2+wind) + k)*.012*wind);
+  rain.forEach(p => { p.position.y -= 28*dt; p.position.x -= (speed*.4 + wind*4)*dt; p.rotation.z = -.15 - wind*.06;
+    if (p.position.y < 0) p.position.y += 22; if (p.position.x < -45) p.position.x += 90; });
+  gusts.forEach(p => { p.position.x -= (8 + R.wind)*dt; if (p.position.x < -45) p.position.x += 90; });
+  clouds.forEach(c => { c.position.x -= (.6 + wind)*dt; if (c.position.x < -100) c.position.x += 200; });
+  const [pos, target] = views[camMode];
+  camera.position.lerp(new THREE.Vector3(...pos), .05); look.lerp(new THREE.Vector3(...target), .05); camera.lookAt(look);
+  trip = (trip + dt*speed/600) % 1; document.getElementById('dot').style.left = (trip*100) + '%';
+  renderer.render(scene, camera); requestAnimationFrame(frame);
+}
+frame();
+</script></body></html>
